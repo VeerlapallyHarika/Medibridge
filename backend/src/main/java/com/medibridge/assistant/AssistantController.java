@@ -1,0 +1,71 @@
+package com.medibridge.assistant;
+
+import com.medibridge.security.AuthenticatedUser;
+import com.medibridge.security.SecurityUtils;
+import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+/**
+ * Patient-scoped multi-agent assistant API. Identity always comes from the authenticated principal;
+ * client-supplied patient identifiers are neither accepted nor trusted.
+ */
+@RestController
+@RequestMapping("/api/v1/patient/assistant")
+public class AssistantController {
+
+    private final AssistantOrchestrationService orchestrationService;
+
+    public AssistantController(AssistantOrchestrationService orchestrationService) {
+        this.orchestrationService = orchestrationService;
+    }
+
+    @GetMapping("/status")
+    public AssistantDtos.AssistantStatus status() {
+        return orchestrationService.status();
+    }
+
+    @PostMapping("/conversations")
+    public ResponseEntity<AssistantDtos.ConversationDto> createConversation(
+            @Valid @RequestBody(required = false) AssistantDtos.CreateConversationRequest request
+    ) {
+        AuthenticatedUser user = SecurityUtils.requireCurrentUser();
+        AssistantDtos.ConversationDto conversation = orchestrationService.createConversation(user.getUserId(), request);
+        return ResponseEntity.status(HttpStatus.CREATED).body(conversation);
+    }
+
+    @GetMapping("/conversations")
+    public List<AssistantDtos.ConversationDto> listConversations() {
+        return orchestrationService.listConversations(SecurityUtils.requireCurrentUser().getUserId());
+    }
+
+    @GetMapping("/conversations/{conversationId}/messages")
+    public List<AssistantDtos.MessageDto> listMessages(@PathVariable String conversationId) {
+        return orchestrationService.listMessages(
+                SecurityUtils.requireCurrentUser().getUserId(), conversationId);
+    }
+
+    @PostMapping("/conversations/{conversationId}/messages")
+    public ResponseEntity<AssistantDtos.AssistantResponse> sendMessage(
+            @PathVariable String conversationId,
+            @Valid @RequestBody AssistantDtos.SendMessageRequest request
+    ) {
+        AuthenticatedUser user = SecurityUtils.requireCurrentUser();
+        AssistantDtos.AssistantResponse response = orchestrationService.sendMessage(
+                user.getUserId(),
+                user.getEmail(),
+                user.getRole().name(),
+                conversationId,
+                request
+        );
+        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+}

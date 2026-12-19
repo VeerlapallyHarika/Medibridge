@@ -1,0 +1,55 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 210 33% 98%;
+    --foreground: 213 64% 16%;
+    --card: 0 0% 100%;
+    --card-foreground: 213 64% 16%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 213 64% 16%;
+    --primary: 213 64% 16%;
+    --primary-foreground: 210 40% 98%;
+    --secondary: 175 84% 32%;
+    --secondary-foreground: 0 0% 100%;
+    --muted: 210 28% 95%;
+    --muted-foreground: 213 24% 43%;
+    --accent: 175 64% 94%;
+    --accent-foreground: 175 76% 24%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 213 24% 89%;
+    --input: 213 24% 86%;
+    --ring: 175 84% 32%;
+    --radius: 0.625rem;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased selection:bg-teal-100 selection:text-navy-900;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    @apply tracking-tight text-navy-900 font-semibold;
+  }
+}
+
+@layer utilities {
+  .bg-clinical-gradient {
+    background: linear-gradient(135deg, #0f2744 0%, #163a63 55%, #0d7a70 100%);
+  }
+
+  .bg-subtle-surface {
+    background: linear-gradient(180deg, rgba(239, 252, 251, 0.55) 0%, rgba(248, 250, 252, 0.9) 100%);
+  }
+}

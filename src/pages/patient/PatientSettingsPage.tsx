@@ -1,0 +1,241 @@
+import { useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { KeyRound, Save } from 'lucide-react';
+import { authService } from '@/services/api/authService';
+import { patientService, type PatientAccountSettings } from '@/services/api/patientService';
+import { useApiQuery } from '@/hooks/useApiQuery';
+import { changePasswordSchema, type ChangePasswordFormValues } from '@/schemas/authSchemas';
+import type { ApiError } from '@/types/common';
+import { PageHeader } from '@/components/common/PageHeader';
+import { ServiceState } from '@/components/common/ServiceState';
+import { PasswordStrengthHint } from '@/components/common/PasswordStrengthHint';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
+import { useToast } from '@/components/ui/toast';
+
+export function PatientSettingsPage() {
+  const { toast } = useToast();
+  const [settingsState, setSettingsState] = useState<PatientAccountSettings | null>(null);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+
+  const { data, isLoading, error, refetch } = useApiQuery(() => patientService.getSettings(), []);
+
+  useEffect(() => {
+    if (data) setSettingsState(data);
+  }, [data]);
+
+  const passwordForm = useForm<ChangePasswordFormValues>({
+    resolver: zodResolver(changePasswordSchema),
+    defaultValues: { currentPassword: '', newPassword: '', confirmPassword: '' },
+  });
+
+  const newPassword = passwordForm.watch('newPassword') || '';
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settingsState) return;
+    setSavingSettings(true);
+    try {
+      const updated = await patientService.updateSettings(settingsState);
+      setSettingsState(updated);
+      toast({ variant: 'success', title: 'Account settings updated' });
+    } catch (err) {
+      const apiErr = err as ApiError;
+      toast({
+        variant: 'error',
+        title: 'Save failed',
+        description: apiErr.message || 'Unable to update settings.',
+      });
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handleChangePassword = async (values: ChangePasswordFormValues) => {
+    setPasswordError(null);
+    try {
+      await authService.changePassword(values);
+      toast({ variant: 'success', title: 'Password updated successfully' });
+      passwordForm.reset();
+    } catch (err) {
+      const apiErr = err as ApiError;
+      setPasswordError(apiErr.message || 'Could not update password.');
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Account Settings"
+        description="Manage contact details, notification preferences, report sharing defaults, and security."
+      />
+
+      <ServiceState
+        isLoading={isLoading}
+        error={error}
+        isEmpty={!settingsState}
+        emptyTitle="Settings unavailable"
+        emptyDescription="Your account preferences could not be loaded."
+        onRetry={() => void refetch()}
+      >
+        {settingsState && (
+          <form onSubmit={handleSaveSettings} className="space-y-6">
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-lg">Contact &amp; Identity</CardTitle>
+              </CardHeader>
+              <CardContent className="grid gap-4 sm:grid-cols-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="set-name">Full Name</Label>
+                  <Input
+                    id="set-name"
+                    value={settingsState.fullName}
+                    onChange={(e) =>
+                      setSettingsState({ ...settingsState, fullName: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="set-email">Email</Label>
+                  <Input id="set-email" value={settingsState.email} disabled />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="set-phone">Phone</Label>
+                  <Input
+                    id="set-phone"
+                    value={settingsState.phone}
+                    onChange={(e) =>
+                      setSettingsState({ ...settingsState, phone: e.target.value })
+                    }
+                  />
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-lg">Notifications &amp; Clinical Sharing</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {[
+                  {
+                    key: 'emailNotifications' as const,
+                    label: 'Email Notifications',
+                    desc: 'Receive updates for account activity and appointment changes.',
+                  },
+                  {
+                    key: 'appointmentReminders' as const,
+                    label: 'Appointment Reminders',
+                    desc: 'Receive timely reminders before scheduled consultations.',
+                  },
+                  {
+                    key: 'aiReportAlerts' as const,
+                    label: 'Report Processing Alerts',
+                    desc: 'Notify when uploaded PDF medical reports finish extraction.',
+                  },
+                  {
+                    key: 'shareReportsWithBookedDoctors' as const,
+                    label: 'Default Report Sharing with Booked Doctors',
+                    desc: 'Allow doctors on active confirmed bookings to view attached reports.',
+                  },
+                ].map((item) => (
+                  <div
+                    key={item.key}
+                    className="flex items-center justify-between gap-4 rounded-lg border border-border p-3.5"
+                  >
+                    <div>
+                      <p className="text-sm font-medium text-navy-900">{item.label}</p>
+                      <p className="text-xs text-muted-foreground">{item.desc}</p>
+                    </div>
+                    <Switch
+                      checked={settingsState[item.key]}
+                      onCheckedChange={(checked) =>
+                        setSettingsState({ ...settingsState, [item.key]: checked })
+                      }
+                      aria-label={item.label}
+                    />
+                  </div>
+                ))}
+
+                <Button type="submit" variant="secondary" isLoading={savingSettings}>
+                  <Save className="h-4 w-4" aria-hidden="true" />
+                  Save Preferences
+                </Button>
+              </CardContent>
+            </Card>
+          </form>
+        )}
+      </ServiceState>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg">Change Password</CardTitle>
+          <CardDescription>Keep your MediBridge AI account protected.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {passwordError && (
+            <Alert variant="destructive" className="mb-4">
+              <AlertDescription>{passwordError}</AlertDescription>
+            </Alert>
+          )}
+          <form
+            onSubmit={passwordForm.handleSubmit(handleChangePassword)}
+            className="max-w-md space-y-4"
+            noValidate
+          >
+            <div className="space-y-1.5">
+              <Label htmlFor="cp-current">Current Password</Label>
+              <Input
+                id="cp-current"
+                type="password"
+                {...passwordForm.register('currentPassword')}
+              />
+              {passwordForm.formState.errors.currentPassword && (
+                <p className="text-xs text-red-600">
+                  {passwordForm.formState.errors.currentPassword.message}
+                </p>
+              )}
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="cp-new">New Password</Label>
+              <Input id="cp-new" type="password" {...passwordForm.register('newPassword')} />
+              {passwordForm.formState.errors.newPassword && (
+                <p className="text-xs text-red-600">
+                  {passwordForm.formState.errors.newPassword.message}
+                </p>
+              )}
+              <PasswordStrengthHint password={newPassword} />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="cp-confirm">Confirm New Password</Label>
+              <Input
+                id="cp-confirm"
+                type="password"
+                {...passwordForm.register('confirmPassword')}
+              />
+              {passwordForm.formState.errors.confirmPassword && (
+                <p className="text-xs text-red-600">
+                  {passwordForm.formState.errors.confirmPassword.message}
+                </p>
+              )}
+            </div>
+            <Button
+              type="submit"
+              variant="outline"
+              isLoading={passwordForm.formState.isSubmitting}
+            >
+              <KeyRound className="h-4 w-4" aria-hidden="true" />
+              Update Password
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

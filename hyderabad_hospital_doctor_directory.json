@@ -1,0 +1,690 @@
+{
+  "schemaVersion": "1.0",
+  "directoryName": "MediBridge AI - Hyderabad Hospitals and Doctors (Initial Public Directory)",
+  "region": {
+    "city": "Hyderabad",
+    "state": "Telangana",
+    "country": "India"
+  },
+  "researchVerifiedOn": "2026-12-11",
+  "importPolicy": {
+    "recordType": "PUBLIC_DIRECTORY_LISTING",
+    "notDemoData": true,
+    "medibridgeCredentialVerification": false,
+    "medibridgeRegistrationStatus": "NOT_REGISTERED_UNLESS_DOCTOR_CLAIMS_PROFILE_AND_COMPLETES_VERIFICATION",
+    "bookingEnabled": false,
+    "bookingNote": "Do not expose MediBridge appointment slots for directory-only doctors. Patients should use the hospital's own contact or booking channel until the doctor is registered with MediBridge, credential-verified, and has configured live availability.",
+    "availabilityNote": "Published OPD windows are source-listed consultation windows, not live MediBridge availability. Confirm directly with the hospital before visiting.",
+    "sourceNote": "Names, specialties, qualifications, branch affiliations, contact details and consultation windows are transcribed only where present in the linked public hospital sources. Missing information is left null."
+  },
+  "hospitals": [
+    {
+      "id": "apollo-health-city-jubilee-hills",
+      "name": "Apollo Health City - Jubilee Hills",
+      "branchName": "Apollo Health City, Jubilee Hills",
+      "address": "Road No. 72, opposite Bharatiya Vidya Bhavan School, Film Nagar, Jubilee Hills, Hyderabad, Telangana 500096, India",
+      "phone": "+91 40 6907 1200",
+      "website": "https://www.apollohospitals.com/",
+      "directorySourceUrls": [
+        "https://www.apollohospitals.com/book-doctor-appointment/hyderabad",
+        "https://www.apollohospitals.com/doctors/cardiologist/hyderabad/dr-pratap-chandra-rath"
+      ],
+      "sourceVerifiedOn": "2026-12-11",
+      "listingStatus": "SOURCE_LISTED",
+      "medibridgeVerified": false
+    },
+    {
+      "id": "kims-secunderabad",
+      "name": "KIMS Hospitals - Secunderabad",
+      "branchName": "KIMS Hospitals, Secunderabad",
+      "address": "1-8-31/1, Minister Road, Krishna Nagar Colony, Begumpet, Secunderabad, Hyderabad, Telangana 500003, India",
+      "phone": "+91 40 4488 5000",
+      "website": "https://www.kimshospitals.com/",
+      "directorySourceUrls": [
+        "https://www.kimshospitals.com/find-a-doctor/",
+        "https://www.kimshospitals.com/Secunderabad/academics/"
+      ],
+      "sourceVerifiedOn": "2026-12-11",
+      "listingStatus": "SOURCE_LISTED",
+      "medibridgeVerified": false
+    },
+    {
+      "id": "yashoda-secunderabad",
+      "name": "Yashoda Hospitals - Secunderabad",
+      "branchName": "Yashoda Hospitals, Secunderabad",
+      "address": "Alexander Road, Kummari Guda, Shivaji Nagar, Secunderabad, Telangana 500003, India",
+      "phone": "+91 40 4567 4567",
+      "website": "https://www.yashodahospitals.com/",
+      "directorySourceUrls": [
+        "https://www.yashodahospitals.com/locations/secunderabad/doctors/"
+      ],
+      "sourceVerifiedOn": "2026-12-11",
+      "listingStatus": "SOURCE_LISTED",
+      "medibridgeVerified": false
+    },
+    {
+      "id": "yashoda-somajiguda",
+      "name": "Yashoda Hospitals - Somajiguda",
+      "branchName": "Yashoda Hospitals, Somajiguda",
+      "address": "6-3-905, Raj Bhavan Road, Matha Nagar, Somajiguda, Hyderabad, Telangana 500082, India",
+      "phone": "+91 40 6723 2348",
+      "website": "https://www.yashodahospitals.com/",
+      "directorySourceUrls": [
+        "https://www.yashodahospitals.com/"
+      ],
+      "sourceVerifiedOn": "2026-12-11",
+      "listingStatus": "SOURCE_LISTED",
+      "medibridgeVerified": false
+    },
+    {
+      "id": "aig-gachibowli",
+      "name": "AIG Hospitals - Gachibowli",
+      "branchName": "AIG Hospitals, Gachibowli",
+      "address": "1-66/AIG/2 to 5, Mindspace Road, Gachibowli, Hyderabad, Telangana 500032, India",
+      "phone": "+91 40 4244 4222",
+      "website": "https://aighospitals.com/",
+      "directorySourceUrls": [
+        "https://aighospitals.com/doctors",
+        "https://www.aighospitals.com/doctors/internal-medicine/gachibowli/dr-ashok-kumar-dash"
+      ],
+      "sourceVerifiedOn": "2026-12-11",
+      "listingStatus": "SOURCE_LISTED",
+      "medibridgeVerified": false
+    },
+    {
+      "id": "care-banjara-hills",
+      "name": "CARE Hospitals - Banjara Hills",
+      "branchName": "CARE Hospitals, Banjara Hills",
+      "address": "Road No. 1, Prem Nagar, Banjara Hills, Hyderabad, Telangana 500034, India",
+      "phone": "+91 40 6810 6589",
+      "website": "https://www.carehospitals.com/",
+      "directorySourceUrls": [
+        "https://www.carehospitals.com/doctor-list/hyderabad/care-hospital-banjara-hills",
+        "https://www.carehospitals.com/hospital-detail/care-hospital-banjara-hills"
+      ],
+      "sourceVerifiedOn": "2026-12-11",
+      "listingStatus": "SOURCE_LISTED",
+      "medibridgeVerified": false
+    },
+    {
+      "id": "continental-financial-district",
+      "name": "Continental Hospitals - Financial District",
+      "branchName": "Continental Hospitals, Financial District",
+      "address": "Plot No. 3, Road No. 2, Financial District, Gachibowli, Nanakramguda, Telangana 500032, India",
+      "phone": "+91 40 6700 0000",
+      "website": "https://continentalhospitals.com/",
+      "directorySourceUrls": [
+        "https://continentalhospitals.com/"
+      ],
+      "sourceVerifiedOn": "2026-12-11",
+      "listingStatus": "SOURCE_LISTED",
+      "medibridgeVerified": false
+    },
+    {
+      "id": "butterfly-gachibowli",
+      "name": "Butterfly Hospitals - Gachibowli",
+      "branchName": "Butterfly Hospitals, Gachibowli",
+      "address": "28A, Plot Nos. 27, Rahmat Gulshan Colony, P. Janardhan Reddy Nagar, Gachibowli, Hyderabad, Telangana 500032, India",
+      "phone": "+91 90936 96696",
+      "website": "https://www.butterflyhospitals.com/",
+      "directorySourceUrls": [
+        "https://www.butterflyhospitals.com/hospitals/gachibowli",
+        "https://www.butterflyhospitals.com/"
+      ],
+      "sourceVerifiedOn": "2026-12-11",
+      "listingStatus": "SOURCE_LISTED",
+      "medibridgeVerified": false
+    },
+    {
+      "id": "butterfly-attapur",
+      "name": "Butterfly Hospitals - Attapur",
+      "branchName": "Butterfly Hospitals, Attapur",
+      "address": "Pillar No. 91, Attapur, Nehru Outer Ring Road, Hyderabad, Telangana 500006, India",
+      "phone": "+91 77778 88896",
+      "website": "https://www.butterflyhospitals.com/",
+      "directorySourceUrls": [
+        "https://www.butterflyhospitals.com/hospitals",
+        "https://www.butterflyhospitals.com/contact"
+      ],
+      "sourceVerifiedOn": "2026-12-11",
+      "listingStatus": "SOURCE_LISTED",
+      "medibridgeVerified": false
+    },
+    {
+      "id": "zoy-shaikpet",
+      "name": "Zoy MultiSpeciality Hospitals - Shaikpet",
+      "branchName": "Zoy MultiSpeciality Hospitals, OU Colony, Shaikpet",
+      "address": "8-1-284/OU/9, OU Colony, Shaikpet, Hyderabad, Telangana 500104, India",
+      "phone": "+91 87126 05561",
+      "website": "https://www.zoymultispecialityhospitals.com/",
+      "directorySourceUrls": [
+        "https://www.zoymultispecialityhospitals.com/doctors"
+      ],
+      "sourceVerifiedOn": "2026-12-11",
+      "listingStatus": "SOURCE_LISTED",
+      "medibridgeVerified": false
+    },
+    {
+      "id": "my-health-kphb",
+      "name": "My Health Hospitals - Kukatpally (KPHB)",
+      "branchName": "My Health Hospitals, KPHB",
+      "address": "H. No. 15-24-212, MIG-212, Road No. 1, KPHB Phase 1, Kukatpally, Hyderabad, Telangana 500072, India",
+      "phone": "+91 91116 74111",
+      "website": "https://www.myhealthhospitals.com/",
+      "directorySourceUrls": [
+        "https://www.myhealthhospitals.com/kukatpally-doctors.php"
+      ],
+      "sourceVerifiedOn": "2026-12-11",
+      "listingStatus": "SOURCE_LISTED",
+      "medibridgeVerified": false
+    },
+    {
+      "id": "my-health-tarnaka",
+      "name": "My Health Hospitals - Tarnaka",
+      "branchName": "My Health Hospitals, Tarnaka",
+      "address": "H. No. 12-5-30, White House, Moula Ali Road, South Lalaguda, Tarnaka, Secunderabad, Telangana 500017, India",
+      "phone": "+91 91000 01201",
+      "website": "https://www.myhealthhospitals.com/",
+      "directorySourceUrls": [
+        "https://www.myhealthhospitals.com/tarnaka.php",
+        "https://www.myhealthhospitals.com/tarnaka-doctors.php"
+      ],
+      "sourceVerifiedOn": "2026-12-11",
+      "listingStatus": "SOURCE_LISTED",
+      "medibridgeVerified": false
+    }
+  ],
+  "doctors": [
+    {
+      "id": "apollo-pratap-chandra-rath",
+      "name": "Dr. Pratap Chandra Rath",
+      "hospitalId": "apollo-health-city-jubilee-hills",
+      "specialty": "Cardiology / Interventional Cardiology",
+      "qualifications": [
+        "MBBS",
+        "MD",
+        "DM (Cardiology)",
+        "FICC",
+        "FACC",
+        "FESC"
+      ],
+      "designation": "Senior Consultant Cardiologist; Director, Cath Lab & Interventional Cardiology",
+      "experienceText": "35+ years (as stated by hospital)",
+      "publishedConsultationWindow": "1:30 PM–4:30 PM, Monday–Saturday (confirm with hospital)",
+      "sourceUrl": "https://www.apollohospitals.com/doctors/cardiologist/hyderabad/dr-pratap-chandra-rath",
+      "sourceVerifiedOn": "2026-12-11",
+      "directoryStatus": "PUBLICLY_LISTED_BY_HOSPITAL",
+      "medibridgeCredentialVerified": false,
+      "medibridgeRegistered": false,
+      "liveMediBridgeAvailability": false,
+      "bookingMode": "CONTACT_HOSPITAL_TO_CONFIRM"
+    },
+    {
+      "id": "yashoda-v-suresh-babu",
+      "name": "Dr. V. Suresh Babu",
+      "hospitalId": "yashoda-secunderabad",
+      "specialty": "Nephrology",
+      "qualifications": [
+        "MD",
+        "DM (Nephrology)"
+      ],
+      "designation": "Consultant Nephrologist",
+      "publishedConsultationWindow": "9:00 AM–4:00 PM, Monday–Saturday (confirm with hospital)",
+      "sourceUrl": "https://www.yashodahospitals.com/locations/secunderabad/doctors/",
+      "sourceVerifiedOn": "2026-12-11",
+      "directoryStatus": "PUBLICLY_LISTED_BY_HOSPITAL",
+      "medibridgeCredentialVerified": false,
+      "medibridgeRegistered": false,
+      "liveMediBridgeAvailability": false,
+      "bookingMode": "CONTACT_HOSPITAL_TO_CONFIRM"
+    },
+    {
+      "id": "yashoda-d-srikanth",
+      "name": "Dr. D. Srikanth",
+      "hospitalId": "yashoda-secunderabad",
+      "specialty": "Pediatrics / Neonatology",
+      "qualifications": [
+        "MD (Pediatrics)",
+        "PGPN (Boston, USA)"
+      ],
+      "designation": "Senior Consultant Pediatrician & Neonatologist",
+      "publishedConsultationWindow": "9:00 AM–4:00 PM, Monday–Saturday (confirm with hospital)",
+      "sourceUrl": "https://www.yashodahospitals.com/locations/secunderabad/doctors/",
+      "sourceVerifiedOn": "2026-12-11",
+      "directoryStatus": "PUBLICLY_LISTED_BY_HOSPITAL",
+      "medibridgeCredentialVerified": false,
+      "medibridgeRegistered": false,
+      "liveMediBridgeAvailability": false,
+      "bookingMode": "CONTACT_HOSPITAL_TO_CONFIRM"
+    },
+    {
+      "id": "aig-ashok-kumar-dash",
+      "name": "Dr. Ashok Kumar Dash",
+      "hospitalId": "aig-gachibowli",
+      "specialty": "Internal Medicine",
+      "qualifications": [
+        "MBBS",
+        "MD (Internal Medicine)",
+        "FCCM (Critical Care Medicine)"
+      ],
+      "designation": "Chief Consultant and Head, Department of Internal Medicine",
+      "sourceUrl": "https://www.aighospitals.com/doctors/internal-medicine/gachibowli/dr-ashok-kumar-dash",
+      "sourceVerifiedOn": "2026-12-11",
+      "directoryStatus": "PUBLICLY_LISTED_BY_HOSPITAL",
+      "medibridgeCredentialVerified": false,
+      "medibridgeRegistered": false,
+      "liveMediBridgeAvailability": false,
+      "bookingMode": "CONTACT_HOSPITAL_TO_CONFIRM"
+    },
+    {
+      "id": "aig-ketan-mashrani",
+      "name": "Dr. Ketan Mashrani",
+      "hospitalId": "aig-gachibowli",
+      "specialty": "Internal Medicine",
+      "qualifications": [
+        "MBBS",
+        "DNB (Internal Medicine)",
+        "MRCP (UK)",
+        "FRCP (London)"
+      ],
+      "designation": "Senior Consultant",
+      "sourceUrl": "https://www.aighospitals.com/doctors/internal-medicine/gachibowli/dr-ketan-mashrani",
+      "sourceVerifiedOn": "2026-12-11",
+      "directoryStatus": "PUBLICLY_LISTED_BY_HOSPITAL",
+      "medibridgeCredentialVerified": false,
+      "medibridgeRegistered": false,
+      "liveMediBridgeAvailability": false,
+      "bookingMode": "CONTACT_HOSPITAL_TO_CONFIRM"
+    },
+    {
+      "id": "aig-aniruddha-pratap-singh",
+      "name": "Dr. Aniruddha Pratap Singh",
+      "hospitalId": "aig-gachibowli",
+      "specialty": "Medical Gastroenterology",
+      "qualifications": [
+        "MBBS",
+        "MD",
+        "DM (Medical Gastroenterology)"
+      ],
+      "designation": "Senior Consultant, Medical Gastroenterologist",
+      "sourceUrl": "https://www.aighospitals.com/doctors/medical-gastroenterology/gachibowli/dr-aniruddha-pratap-singh",
+      "sourceVerifiedOn": "2026-12-11",
+      "directoryStatus": "PUBLICLY_LISTED_BY_HOSPITAL",
+      "medibridgeCredentialVerified": false,
+      "medibridgeRegistered": false,
+      "liveMediBridgeAvailability": false,
+      "bookingMode": "CONTACT_HOSPITAL_TO_CONFIRM"
+    },
+    {
+      "id": "care-a-jayachandra",
+      "name": "Dr. A. Jayachandra",
+      "hospitalId": "care-banjara-hills",
+      "specialty": "Pulmonology / Interventional Pulmonology",
+      "qualifications": [
+        "MBBS",
+        "DTCD",
+        "FCCP"
+      ],
+      "designation": "Clinical Director and Senior Interventional Pulmonologist",
+      "experienceText": "47 years (as stated by hospital directory)",
+      "sourceUrl": "https://www.carehospitals.com/doctor-list/hyderabad/care-hospital-banjara-hills",
+      "sourceVerifiedOn": "2026-12-11",
+      "directoryStatus": "PUBLICLY_LISTED_BY_HOSPITAL",
+      "medibridgeCredentialVerified": false,
+      "medibridgeRegistered": false,
+      "liveMediBridgeAvailability": false,
+      "bookingMode": "CONTACT_HOSPITAL_TO_CONFIRM"
+    },
+    {
+      "id": "care-asv-narayana-rao",
+      "name": "Dr. A. S. V. Narayana Rao",
+      "hospitalId": "care-banjara-hills",
+      "specialty": "Cardiology / Interventional Cardiology",
+      "qualifications": [
+        "MBBS",
+        "MD (General Medicine)",
+        "DM (Cardiology)",
+        "FICC",
+        "FESC"
+      ],
+      "designation": "Senior Consultant Interventional Cardiologist",
+      "sourceUrl": "https://www.carehospitals.com/doctor-list/hyderabad/care-hospital-banjara-hills",
+      "sourceVerifiedOn": "2026-12-11",
+      "directoryStatus": "PUBLICLY_LISTED_BY_HOSPITAL",
+      "medibridgeCredentialVerified": false,
+      "medibridgeRegistered": false,
+      "liveMediBridgeAvailability": false,
+      "bookingMode": "CONTACT_HOSPITAL_TO_CONFIRM"
+    },
+    {
+      "id": "care-ather-pasha",
+      "name": "Dr. Ather Pasha",
+      "hospitalId": "care-banjara-hills",
+      "specialty": "General Medicine / Internal Medicine",
+      "qualifications": [
+        "MBBS",
+        "MD",
+        "FACP"
+      ],
+      "designation": "Senior Consultant",
+      "sourceUrl": "https://www.carehospitals.com/doctor-list/hyderabad/care-hospital-banjara-hills",
+      "sourceVerifiedOn": "2026-12-11",
+      "directoryStatus": "PUBLICLY_LISTED_BY_HOSPITAL",
+      "medibridgeCredentialVerified": false,
+      "medibridgeRegistered": false,
+      "liveMediBridgeAvailability": false,
+      "bookingMode": "CONTACT_HOSPITAL_TO_CONFIRM"
+    },
+    {
+      "id": "butterfly-kranthi-shilpa",
+      "name": "Dr. Kranthi Shilpa",
+      "hospitalId": "butterfly-gachibowli",
+      "specialty": "Obstetrics & Gynaecology / Reproductive Medicine",
+      "qualifications": [
+        "MBBS",
+        "MS (OBG)",
+        "Fellowship in Reproductive Medicine"
+      ],
+      "designation": "Senior Consultant Obstetrician, Gynaecologist, Infertility & Laparoscopic Surgeon",
+      "experienceText": "16 years (as stated by hospital)",
+      "publishedConsultationWindow": "5:00 PM–8:00 PM, Monday–Saturday (confirm with hospital)",
+      "sourceUrl": "https://www.butterflyhospitals.com/hospitals/gachibowli",
+      "sourceVerifiedOn": "2026-12-11",
+      "directoryStatus": "PUBLICLY_LISTED_BY_HOSPITAL",
+      "medibridgeCredentialVerified": false,
+      "medibridgeRegistered": false,
+      "liveMediBridgeAvailability": false,
+      "bookingMode": "CONTACT_HOSPITAL_TO_CONFIRM"
+    },
+    {
+      "id": "butterfly-karri-ramyakrishna",
+      "name": "Dr. Karri Ramyakrishna",
+      "hospitalId": "butterfly-gachibowli",
+      "specialty": "Obstetrics & Gynaecology / Infertility",
+      "qualifications": [
+        "MBBS",
+        "DNB (OBG)",
+        "MRCOG (UK)",
+        "MNAMS",
+        "FMAS",
+        "CIMP"
+      ],
+      "designation": "Consultant Obstetrician, Gynaecologist & Infertility Specialist",
+      "experienceText": "9 years (as stated by hospital)",
+      "publishedConsultationWindow": "9:00 AM–4:00 PM, Monday–Saturday (confirm with hospital)",
+      "sourceUrl": "https://www.butterflyhospitals.com/hospitals/gachibowli",
+      "sourceVerifiedOn": "2026-12-11",
+      "directoryStatus": "PUBLICLY_LISTED_BY_HOSPITAL",
+      "medibridgeCredentialVerified": false,
+      "medibridgeRegistered": false,
+      "liveMediBridgeAvailability": false,
+      "bookingMode": "CONTACT_HOSPITAL_TO_CONFIRM"
+    },
+    {
+      "id": "butterfly-prathusha-kolachana",
+      "name": "Dr. Prathusha Kolachana",
+      "hospitalId": "butterfly-gachibowli",
+      "specialty": "Obstetrics & Gynaecology / Endogynaecology",
+      "qualifications": [
+        "MBBS",
+        "MS (OBG)",
+        "PDF (Endogynaecology)"
+      ],
+      "designation": "Consultant Obstetrician & Gynaecologist",
+      "experienceText": "6 years (as stated by hospital)",
+      "publishedConsultationWindow": "2:00 PM–5:00 PM, Monday–Saturday (confirm with hospital)",
+      "sourceUrl": "https://www.butterflyhospitals.com/hospitals/gachibowli",
+      "sourceVerifiedOn": "2026-12-11",
+      "directoryStatus": "PUBLICLY_LISTED_BY_HOSPITAL",
+      "medibridgeCredentialVerified": false,
+      "medibridgeRegistered": false,
+      "liveMediBridgeAvailability": false,
+      "bookingMode": "CONTACT_HOSPITAL_TO_CONFIRM"
+    },
+    {
+      "id": "butterfly-sneha",
+      "name": "Dr. Sneha",
+      "hospitalId": "butterfly-gachibowli",
+      "specialty": "Pediatrics / Pediatric Intensive Care",
+      "qualifications": [
+        "MBBS",
+        "MD (Paediatrics)"
+      ],
+      "designation": "Consultant Paediatric Intensivist",
+      "experienceText": "9 years (as stated by hospital)",
+      "publishedConsultationWindow": "9:00 AM–5:00 PM, Monday–Saturday (confirm with hospital)",
+      "sourceUrl": "https://www.butterflyhospitals.com/hospitals/gachibowli",
+      "sourceVerifiedOn": "2026-12-11",
+      "directoryStatus": "PUBLICLY_LISTED_BY_HOSPITAL",
+      "medibridgeCredentialVerified": false,
+      "medibridgeRegistered": false,
+      "liveMediBridgeAvailability": false,
+      "bookingMode": "CONTACT_HOSPITAL_TO_CONFIRM"
+    },
+    {
+      "id": "zoy-vishnu-kumar-samala",
+      "name": "Dr. Vishnu Kumar Samala",
+      "hospitalId": "zoy-shaikpet",
+      "specialty": "General Medicine / Diabetology",
+      "qualifications": [
+        "MBBS",
+        "MD"
+      ],
+      "designation": "General Medicine Consultant Physician & Diabetologist",
+      "sourceUrl": "https://www.zoymultispecialityhospitals.com/doctors",
+      "sourceVerifiedOn": "2026-12-11",
+      "directoryStatus": "PUBLICLY_LISTED_BY_HOSPITAL",
+      "medibridgeCredentialVerified": false,
+      "medibridgeRegistered": false,
+      "liveMediBridgeAvailability": false,
+      "bookingMode": "CONTACT_HOSPITAL_TO_CONFIRM"
+    },
+    {
+      "id": "zoy-rama-enganti",
+      "name": "Dr. Rama Enganti",
+      "hospitalId": "zoy-shaikpet",
+      "specialty": "Nephrology",
+      "qualifications": [
+        "MBBS",
+        "MD",
+        "DM"
+      ],
+      "designation": "Consultant Nephrologist",
+      "sourceUrl": "https://www.zoymultispecialityhospitals.com/doctors",
+      "sourceVerifiedOn": "2026-12-11",
+      "directoryStatus": "PUBLICLY_LISTED_BY_HOSPITAL",
+      "medibridgeCredentialVerified": false,
+      "medibridgeRegistered": false,
+      "liveMediBridgeAvailability": false,
+      "bookingMode": "CONTACT_HOSPITAL_TO_CONFIRM"
+    },
+    {
+      "id": "zoy-natesh-kolusu",
+      "name": "Dr. Natesh Kolusu",
+      "hospitalId": "zoy-shaikpet",
+      "specialty": "Orthopaedics",
+      "qualifications": [
+        "MBBS",
+        "MS",
+        "FIJR",
+        "FIA",
+        "FISS"
+      ],
+      "designation": "Consultant Orthopaedic Surgeon",
+      "sourceUrl": "https://www.zoymultispecialityhospitals.com/doctors",
+      "sourceVerifiedOn": "2026-12-11",
+      "directoryStatus": "PUBLICLY_LISTED_BY_HOSPITAL",
+      "medibridgeCredentialVerified": false,
+      "medibridgeRegistered": false,
+      "liveMediBridgeAvailability": false,
+      "bookingMode": "CONTACT_HOSPITAL_TO_CONFIRM"
+    },
+    {
+      "id": "myhealth-jayanth-reddy",
+      "name": "Dr. Jayanth Reddy",
+      "hospitalId": "my-health-tarnaka",
+      "specialty": "Urology / Andrology",
+      "qualifications": [
+        "MBBS",
+        "MS",
+        "DNB (Urology)",
+        "FMAS"
+      ],
+      "designation": "Urology & Andrology Surgeon",
+      "experienceText": "12+ years (as stated by hospital)",
+      "publishedConsultationWindow": "10:00 AM–5:00 PM (confirm with hospital)",
+      "sourceUrl": "https://www.myhealthhospitals.com/tarnaka-doctors.php",
+      "sourceVerifiedOn": "2026-12-11",
+      "directoryStatus": "PUBLICLY_LISTED_BY_HOSPITAL",
+      "medibridgeCredentialVerified": false,
+      "medibridgeRegistered": false,
+      "liveMediBridgeAvailability": false,
+      "bookingMode": "CONTACT_HOSPITAL_TO_CONFIRM"
+    },
+    {
+      "id": "myhealth-nn-venkata-teja",
+      "name": "Dr. N. N. Venkata Teja",
+      "hospitalId": "my-health-tarnaka",
+      "specialty": "Clinical Cardiology",
+      "qualifications": [
+        "MBBS",
+        "PGDCC (Clinical Cardiology)"
+      ],
+      "designation": "Clinical Cardiologist",
+      "experienceText": "5+ years (as stated by hospital)",
+      "publishedConsultationWindow": "9:00 AM–5:00 PM (confirm with hospital)",
+      "sourceUrl": "https://www.myhealthhospitals.com/dr-venkata-teja.php",
+      "sourceVerifiedOn": "2026-12-11",
+      "directoryStatus": "PUBLICLY_LISTED_BY_HOSPITAL",
+      "medibridgeCredentialVerified": false,
+      "medibridgeRegistered": false,
+      "liveMediBridgeAvailability": false,
+      "bookingMode": "CONTACT_HOSPITAL_TO_CONFIRM"
+    },
+    {
+      "id": "myhealth-t-phanindra",
+      "name": "Dr. T. Phanindra",
+      "hospitalId": "my-health-tarnaka",
+      "specialty": "General Surgery",
+      "qualifications": [
+        "MBBS",
+        "MS",
+        "FMAS"
+      ],
+      "designation": "General Surgeon",
+      "experienceText": "10+ years (as stated by hospital)",
+      "publishedConsultationWindow": "10:00 AM–5:00 PM (confirm with hospital)",
+      "sourceUrl": "https://www.myhealthhospitals.com/tarnaka-doctors.php",
+      "sourceVerifiedOn": "2026-12-11",
+      "directoryStatus": "PUBLICLY_LISTED_BY_HOSPITAL",
+      "medibridgeCredentialVerified": false,
+      "medibridgeRegistered": false,
+      "liveMediBridgeAvailability": false,
+      "bookingMode": "CONTACT_HOSPITAL_TO_CONFIRM"
+    },
+    {
+      "id": "myhealth-ch-srujith",
+      "name": "Dr. Ch. Srujith",
+      "hospitalId": "my-health-kphb",
+      "specialty": "General Medicine / Diabetology",
+      "qualifications": [
+        "MBBS",
+        "MD (General Medicine)"
+      ],
+      "designation": "General Physician & Diabetologist",
+      "experienceText": "12+ years (as stated by hospital)",
+      "publishedConsultationWindow": "10:00 AM–5:00 PM (confirm with hospital)",
+      "sourceUrl": "https://www.myhealthhospitals.com/kukatpally-doctors.php",
+      "sourceVerifiedOn": "2026-12-11",
+      "directoryStatus": "PUBLICLY_LISTED_BY_HOSPITAL",
+      "medibridgeCredentialVerified": false,
+      "medibridgeRegistered": false,
+      "liveMediBridgeAvailability": false,
+      "bookingMode": "CONTACT_HOSPITAL_TO_CONFIRM"
+    },
+    {
+      "id": "myhealth-krishna-chaitanya",
+      "name": "Dr. Krishna Chaitanya",
+      "hospitalId": "my-health-kphb",
+      "specialty": "General Surgery / GI & Laparoscopic Surgery",
+      "qualifications": [
+        "MBBS",
+        "MS",
+        "FMAS"
+      ],
+      "designation": "General & GI / Laparoscopic Surgeon",
+      "experienceText": "15+ years (as stated by hospital)",
+      "publishedConsultationWindow": "11:00 AM–4:00 PM (confirm with hospital)",
+      "sourceUrl": "https://www.myhealthhospitals.com/kukatpally-doctors.php",
+      "sourceVerifiedOn": "2026-12-11",
+      "directoryStatus": "PUBLICLY_LISTED_BY_HOSPITAL",
+      "medibridgeCredentialVerified": false,
+      "medibridgeRegistered": false,
+      "liveMediBridgeAvailability": false,
+      "bookingMode": "CONTACT_HOSPITAL_TO_CONFIRM"
+    },
+    {
+      "id": "kims-kalpana-ginjupalli",
+      "name": "Dr. Kalpana Ginjupalli",
+      "hospitalId": "kims-secunderabad",
+      "specialty": "Obstetrics & Gynaecology / Laparoscopic Surgery / Infertility",
+      "qualifications": [
+        "MBBS",
+        "DGO"
+      ],
+      "designation": "Consultant Obstetrician & Gynecologist, Laparoscopic Surgeon & Infertility Specialist",
+      "publishedConsultationWindow": "10:00 AM–4:00 PM, Monday–Saturday; Sunday not available (confirm with hospital)",
+      "sourceUrl": "https://www.kimshospitals.com/doctor-profile/dr-kalpana-ginjupalli/",
+      "sourceVerifiedOn": "2026-12-11",
+      "directoryStatus": "PUBLICLY_LISTED_BY_HOSPITAL",
+      "medibridgeCredentialVerified": false,
+      "medibridgeRegistered": false,
+      "liveMediBridgeAvailability": false,
+      "bookingMode": "CONTACT_HOSPITAL_TO_CONFIRM"
+    },
+    {
+      "id": "kims-b-bhaskar-rao",
+      "name": "Dr. B. Bhaskar Rao",
+      "hospitalId": "kims-secunderabad",
+      "specialty": "Cardiothoracic & Vascular Surgery",
+      "qualifications": [
+        "MBBS",
+        "MS",
+        "DNB (Cardiothoracic Surgery)"
+      ],
+      "designation": "Managing Director & Senior Consultant Cardiothoracic & Vascular Surgeon",
+      "publishedConsultationWindow": "10:00 AM–4:00 PM, Monday–Saturday; Sunday not available (confirm with hospital)",
+      "sourceUrl": "https://www.kimshospitals.com/doctor-profile/dr-b-bhaskar-rao/",
+      "sourceVerifiedOn": "2026-12-11",
+      "directoryStatus": "PUBLICLY_LISTED_BY_HOSPITAL",
+      "medibridgeCredentialVerified": false,
+      "medibridgeRegistered": false,
+      "liveMediBridgeAvailability": false,
+      "bookingMode": "CONTACT_HOSPITAL_TO_CONFIRM"
+    },
+    {
+      "id": "aig-yadati-sathyanarayana-raju",
+      "name": "Dr. Yadati Sathyanarayana Raju",
+      "hospitalId": "aig-gachibowli",
+      "specialty": "Internal Medicine / Geriatric Medicine",
+      "qualifications": [
+        "MBBS",
+        "MD (General Medicine)",
+        "FRCP (Edinburgh)",
+        "FICP",
+        "FIACM",
+        "FGSI",
+        "FIMSA"
+      ],
+      "designation": "Senior Consultant",
+      "experienceText": "Over three decades (as stated by hospital)",
+      "sourceUrl": "https://www.aighospitals.com/doctors/internal-medicine/gachibowli/dr-yadati-sathyanarayana-raju",
+      "sourceVerifiedOn": "2026-12-11",
+      "directoryStatus": "PUBLICLY_LISTED_BY_HOSPITAL",
+      "medibridgeCredentialVerified": false,
+      "medibridgeRegistered": false,
+      "liveMediBridgeAvailability": false,
+      "bookingMode": "CONTACT_HOSPITAL_TO_CONFIRM"
+    }
+  ]
+}
