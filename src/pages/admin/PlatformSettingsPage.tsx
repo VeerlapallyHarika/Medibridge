@@ -65,11 +65,6 @@ export function PlatformSettingsPage() {
               <form onSubmit={handleSave} className="space-y-4">
                 {[
                   {
-                    key: 'symptomAssistantEnabled' as const,
-                    label: 'Enable AI Symptom Assistant',
-                    desc: 'Allow authenticated patients to run guided symptom navigation.',
-                  },
-                  {
                     key: 'reportAnalyzerEnabled' as const,
                     label: 'Enable Medical Report Analyzer',
                     desc: 'Allow PDF medical report extraction and plain-language summaries.',

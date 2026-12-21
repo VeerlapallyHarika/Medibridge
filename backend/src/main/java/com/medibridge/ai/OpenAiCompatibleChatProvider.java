@@ -104,16 +104,20 @@ public class OpenAiCompatibleChatProvider implements AiProvider {
             String responseBody = response.body() == null ? "" : response.body();
 
             if (status == 401 || status == 403) {
-                log.warn("AI provider rejected credentials (status={}, model={}).", status, safe(request.model()));
+                log.warn("AI provider rejected credentials (status={}, model={}, errorType={}).",
+                        status, safe(request.model()), safe(extractProviderErrorType(responseBody)));
                 throw new AiProviderException("AI provider authentication failed.", false, true);
             }
             if (status == 429) {
-                log.warn("AI provider rate limited (status={}, model={}).", status, safe(request.model()));
+                log.warn("AI provider rate limited (status={}, model={}, errorType={}).",
+                        status, safe(request.model()), safe(extractProviderErrorType(responseBody)));
                 throw new AiProviderException("AI provider rate limit reached. Please try again shortly.", false, true);
             }
             if (status < 200 || status >= 300) {
                 String providerCode = extractProviderErrorCode(responseBody);
-                log.warn("AI provider non-success response (status={}, model={}, errorCode={}).", status, safe(request.model()), safe(providerCode));
+                String providerType = extractProviderErrorType(responseBody);
+                log.warn("AI provider non-success response (status={}, model={}, errorCode={}, errorType={}).",
+                        status, safe(request.model()), safe(providerCode), safe(providerType));
                 throw new AiProviderException("AI provider request failed. No AI-generated medical guidance was produced.", false, true);
             }
 
@@ -186,7 +190,9 @@ public class OpenAiCompatibleChatProvider implements AiProvider {
         if (!choices.isArray() || choices.isEmpty()) {
             // Some providers return top-level error even with odd status handling; detect it.
             String providerCode = extractProviderErrorCode(root);
-            log.warn("AI provider response missing choices (status={}, model={}, errorCode={}).", status, safe(model), safe(providerCode));
+            String providerType = extractProviderErrorType(root);
+            log.warn("AI provider response missing choices (status={}, model={}, errorCode={}, errorType={}).",
+                    status, safe(model), safe(providerCode), safe(providerType));
             throw new AiProviderException("AI provider returned an invalid response structure. No AI-generated medical guidance was produced.", false, true);
         }
 
@@ -237,7 +243,9 @@ public class OpenAiCompatibleChatProvider implements AiProvider {
 
         if (choice0.has("error") || root.has("error")) {
             String providerCode = extractProviderErrorCode(root);
-            log.warn("AI provider returned error payload (status={}, model={}, finishReason={}, errorCode={}).", status, safe(model), safe(finishReason), safe(providerCode));
+            String providerType = extractProviderErrorType(root);
+            log.warn("AI provider returned error payload (status={}, model={}, finishReason={}, errorCode={}, errorType={}).",
+                    status, safe(model), safe(finishReason), safe(providerCode), safe(providerType));
             throw new AiProviderException("The AI service returned an error response. No AI-generated medical guidance was produced.", false, true);
         }
 
@@ -362,7 +370,7 @@ public class OpenAiCompatibleChatProvider implements AiProvider {
         return null;
     }
 
-    private String textOrNull(JsonNode node) {
+    private static String textOrNull(JsonNode node) {
         if (node == null || node.isMissingNode() || node.isNull()) return null;
         if (!node.isTextual()) {
             // Avoid coercing objects/arrays into misleading strings.
@@ -373,29 +381,56 @@ public class OpenAiCompatibleChatProvider implements AiProvider {
     }
 
     private String extractProviderErrorCode(String responseBody) {
+        JsonNode root = parseErrorResponse(responseBody);
+        return extractProviderErrorCode(root);
+    }
+
+    /**
+     * Prefer the semantic provider status/type over the numeric HTTP code. Gemini, for example,
+     * returns error.code=400 together with error.status=INVALID_ARGUMENT; the latter is the useful
+     * diagnostic for operators.
+     */
+    static String extractProviderErrorCode(JsonNode root) {
+        JsonNode err = errorNode(root);
+        return firstSafeCode(err, "status", "type", "code");
+    }
+
+    private String extractProviderErrorType(String responseBody) {
+        JsonNode root = parseErrorResponse(responseBody);
+        return extractProviderErrorType(root);
+    }
+
+    static String extractProviderErrorType(JsonNode root) {
+        JsonNode err = errorNode(root);
+        return firstSafeCode(err, "type", "status", "code");
+    }
+
+    private JsonNode parseErrorResponse(String responseBody) {
         if (responseBody == null || responseBody.isBlank()) return null;
         try {
-            JsonNode root = objectMapper.readTree(responseBody);
-            return extractProviderErrorCode(root);
+            return objectMapper.readTree(responseBody);
         } catch (Exception ignored) {
             return null;
         }
     }
 
-    private String extractProviderErrorCode(JsonNode root) {
-        if (root == null || root.isMissingNode()) return null;
+    private static JsonNode errorNode(JsonNode root) {
+        if (root == null || root.isMissingNode() || !root.isObject()) return null;
         JsonNode err = root.path("error");
         if (err.isMissingNode() || err.isNull()) return null;
-        String code = textOrNull(err.path("code"));
-        if (code != null) return sanitizeCode(code);
-        String type = textOrNull(err.path("type"));
-        if (type != null) return sanitizeCode(type);
-        String status = textOrNull(err.path("status"));
-        if (status != null) return sanitizeCode(status);
+        return err;
+    }
+
+    private static String firstSafeCode(JsonNode node, String... fields) {
+        if (node == null) return null;
+        for (String field : fields) {
+            String value = sanitizeCode(textOrNull(node.path(field)));
+            if (value != null) return value;
+        }
         return null;
     }
 
-    private String sanitizeCode(String code) {
+    private static String sanitizeCode(String code) {
         if (code == null) return null;
         String cleaned = code.trim();
         if (cleaned.length() > 60) cleaned = cleaned.substring(0, 60);

@@ -56,12 +56,4 @@ public final class SymptomAssessmentDtos {
             String uncertaintyNotes,
             String disclaimer
     ) {}
-
-    public record SymptomSessionSummary(
-            String sessionId,
-            String primarySymptoms,
-            String severity,
-            String urgencyLevel,
-            Instant createdAt
-    ) {}
 }

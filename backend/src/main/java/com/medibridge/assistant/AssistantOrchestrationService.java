@@ -203,6 +203,11 @@ public class AssistantOrchestrationService {
             }
 
             plan = planResponse(rawMessage, screening, decision, results, aiConsentGranted);
+            if ("AI_UNAVAILABLE".equals(plan.responseType())) {
+                log.warn("Assistant run ended without AI-generated output (runId={}, reason={}).",
+                        run.getId(),
+                        safeLogReason(stringValue(plan.structuredOutput().get("reason"), "unspecified")));
+            }
             AssistantMessage assistantMessage = persistenceService.appendMessage(
                     userId,
                     conversationId,
@@ -904,6 +909,14 @@ public class AssistantOrchestrationService {
             return text;
         }
         return fallback;
+    }
+
+    private String safeLogReason(String reason) {
+        String cleaned = reason == null ? "unspecified" : reason.replaceAll("[\\r\\n\\t]", " ").trim();
+        if (cleaned.isEmpty()) {
+            return "unspecified";
+        }
+        return cleaned.length() > 300 ? cleaned.substring(0, 300) + "..." : cleaned;
     }
 
     private String firstString(Object value, String fallback) {

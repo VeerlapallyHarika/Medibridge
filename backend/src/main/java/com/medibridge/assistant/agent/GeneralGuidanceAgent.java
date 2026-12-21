@@ -6,6 +6,8 @@ import com.medibridge.ai.AiProvider;
 import com.medibridge.exception.ServiceUnavailableException;
 import com.medibridge.security.ai.AiInputSecurityService;
 import com.medibridge.security.ai.AiOutputValidator;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -23,6 +25,8 @@ import java.util.Set;
  */
 @Component
 public class GeneralGuidanceAgent implements AssistantAgent {
+
+    private static final Logger log = LoggerFactory.getLogger(GeneralGuidanceAgent.class);
 
     private static final String DISCLAIMER =
             "This is general health information, not a medical diagnosis or prescription, and it does not replace evaluation by a licensed clinician.";
@@ -204,6 +208,8 @@ public class GeneralGuidanceAgent implements AssistantAgent {
 
     private AssistantAgentResult failed(long startNanos, String reason) {
         long latencyMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
+        // Reason strings are fixed service messages; no prompts, model content, or patient data are logged.
+        log.warn("General guidance produced no AI content (reason={}).", safeReason(reason));
         Map<String, Object> output = new LinkedHashMap<>();
         output.put("aiUnavailable", true);
         output.put("aiUsed", false);
@@ -219,6 +225,14 @@ public class GeneralGuidanceAgent implements AssistantAgent {
                 latencyMs,
                 null
         );
+    }
+
+    private String safeReason(String reason) {
+        if (reason == null || reason.isBlank()) {
+            return "unspecified";
+        }
+        String cleaned = reason.replaceAll("[\\r\\n\\t]", " ").trim();
+        return cleaned.length() > 300 ? cleaned.substring(0, 300) + "..." : cleaned;
     }
 
     private String stringValue(Object value, String fallback) {

@@ -133,7 +133,6 @@ public final class AdminDtos {
     }
 
     public record PlatformSettingsDto(
-            boolean symptomAssistantEnabled,
             boolean reportAnalyzerEnabled,
             boolean requireDoctorVerificationBeforeBooking,
             boolean requireHospitalVerificationBeforeListing,

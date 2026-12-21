@@ -345,7 +345,6 @@ public class AdminService {
     @Transactional
     public void updatePlatformSettings(AdminDtos.PlatformSettingsDto request) {
         PlatformSettings settings = getOrCreatePlatformSettings();
-        settings.setSymptomAssistantEnabled(request.symptomAssistantEnabled());
         settings.setReportAnalyzerEnabled(request.reportAnalyzerEnabled());
         settings.setRequireDoctorVerificationBeforeBooking(request.requireDoctorVerificationBeforeBooking());
         settings.setRequireHospitalVerificationBeforeListing(request.requireHospitalVerificationBeforeListing());
@@ -481,7 +480,6 @@ public class AdminService {
 
     private AdminDtos.PlatformSettingsDto toPlatformSettingsDto(PlatformSettings s) {
         return new AdminDtos.PlatformSettingsDto(
-                s.isSymptomAssistantEnabled(),
                 s.isReportAnalyzerEnabled(),
                 s.isRequireDoctorVerificationBeforeBooking(),
                 s.isRequireHospitalVerificationBeforeListing(),

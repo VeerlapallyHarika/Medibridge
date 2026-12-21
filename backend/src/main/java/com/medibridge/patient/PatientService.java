@@ -4,9 +4,6 @@ import com.medibridge.appointment.AppointmentDtos;
 import com.medibridge.appointment.AppointmentRepository;
 import com.medibridge.appointment.AppointmentService;
 import com.medibridge.appointment.AppointmentStatus;
-import com.medibridge.assessment.SymptomAssessmentDtos;
-import com.medibridge.assessment.SymptomAssessmentRepository;
-import com.medibridge.assessment.SymptomAssessmentService;
 import com.medibridge.config.JsonHelper;
 import com.medibridge.exception.ResourceNotFoundException;
 import com.medibridge.notification.NotificationService;
@@ -33,7 +30,6 @@ public class PatientService {
     private final AppointmentService appointmentService;
     private final MedicalReportRepository reportRepository;
     private final ReportService reportService;
-    private final SymptomAssessmentRepository assessmentRepository;
     private final NotificationService notificationService;
     private final JsonHelper jsonHelper;
 
@@ -45,7 +41,6 @@ public class PatientService {
             AppointmentService appointmentService,
             MedicalReportRepository reportRepository,
             ReportService reportService,
-            SymptomAssessmentRepository assessmentRepository,
             NotificationService notificationService,
             JsonHelper jsonHelper
     ) {
@@ -56,7 +51,6 @@ public class PatientService {
         this.appointmentService = appointmentService;
         this.reportRepository = reportRepository;
         this.reportService = reportService;
-        this.assessmentRepository = assessmentRepository;
         this.notificationService = notificationService;
         this.jsonHelper = jsonHelper;
     }
@@ -80,18 +74,11 @@ public class PatientService {
                 .map(reportService::toDto)
                 .toList();
 
-        List<SymptomAssessmentDtos.SymptomSessionSummary> recentAssessments = assessmentRepository
-                .findTop5ByPatientIdOrderByCreatedAtDesc(profile.getId())
-                .stream()
-                .map(SymptomAssessmentService::toSummaryDto)
-                .toList();
-
         long unreadNotifications = notificationService.countUnread(userId);
 
         return new PatientDtos.PatientDashboardData(
                 upcoming,
                 recentReports,
-                recentAssessments,
                 unreadNotifications,
                 calculateCompletionPercentage(profile)
         );

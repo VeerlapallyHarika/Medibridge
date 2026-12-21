@@ -36,8 +36,8 @@ const FAQ_ITEMS = [
     a: 'Access is strictly role-based and consent-driven. Your uploaded PDF reports and health profile remain private unless you attach a report to a booked appointment or authorize a treating clinician within your care workflow.',
   },
   {
-    q: 'What happens if the Symptom Assistant detects emergency warning signs?',
-    a: 'If your symptom description or red-flag screening indicates potentially urgent or life-threatening symptoms, MediBridge AI immediately surfaces an emergency guidance alert advising you to contact emergency medical services rather than waiting for an outpatient booking.',
+    q: 'What happens if the Health Assistant detects emergency warning signs?',
+    a: 'If your symptom details or red-flag screening indicates potentially urgent or life-threatening symptoms, MediBridge AI immediately surfaces an emergency guidance alert advising you to contact emergency medical services rather than waiting for an outpatient booking.',
   },
   {
     q: 'How does the Medical Report Analyzer handle unclear or illegible PDFs?',
@@ -219,19 +219,18 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* Symptom Assistant & Medical Report Analyzer Feature Sections */}
+      {/* Health Assistant & Medical Report Analyzer Feature Sections */}
       <section className="border-y border-border bg-white py-16 lg:py-20">
         <div className="container space-y-16">
           <div className="grid items-center gap-10 lg:grid-cols-2">
             <div className="space-y-4">
-              <Badge variant="secondary">AI Symptom Assistant</Badge>
+              <Badge variant="secondary">Health Assistant</Badge>
               <h2 className="text-3xl font-bold text-navy-900">
-                Guided triage with built-in emergency screening
+                One assistant for safe symptom context and guidance
               </h2>
               <p className="text-sm leading-relaxed text-muted-foreground sm:text-base">
-                Unlike generic symptom checkers, MediBridge AI guides you through symptom onset,
-                severity, medications, and red-flag checks—clearly explaining why specific
-                specialties or urgency levels are suggested.
+                The Health Assistant combines symptom analysis, general healthcare education, and
+                deterministic emergency screening—clearly explaining uncertainty and next steps.
               </p>
               <ul className="space-y-2.5 text-sm text-navy-800">
                 <li className="flex items-center gap-2.5">
@@ -249,7 +248,7 @@ export function HomePage() {
               </ul>
               <div className="pt-2">
                 <Button variant="outline" asChild>
-                  <Link to="/ai-features">Explore Symptom Assistant</Link>
+                  <Link to="/ai-features">Explore Health Assistant</Link>
                 </Button>
               </div>
             </div>
@@ -474,7 +473,7 @@ export function HomePage() {
               {
                 step: '02',
                 title: 'Navigate with AI',
-                desc: 'Use the Symptom Assistant or Medical Report Analyzer for explainable guidance and questions.',
+                desc: 'Use the Health Assistant or Medical Report Analyzer for explainable guidance and questions.',
               },
               {
                 step: '03',

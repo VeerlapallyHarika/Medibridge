@@ -179,6 +179,7 @@ function AssistantMessageCard({ message }: { message: AssistantMessage }) {
   const emergencyGuidance = asString(output.emergencyGuidance);
   const disclaimer = asString(output.disclaimer);
   const retentionNote = asString(output.retentionNote);
+  const failureReason = asString(output.reason);
   const isEmergency = responseType === 'EMERGENCY_ESCALATION' || asBoolean(output.emergencyAlertTriggered);
   const aiUsed = asBoolean(output.aiUsed);
   const screeningType = asString(output.screeningType);
@@ -221,7 +222,15 @@ function AssistantMessageCard({ message }: { message: AssistantMessage }) {
           <p className="whitespace-pre-wrap text-sm leading-relaxed text-navy-900">{summary}</p>
 
           {responseType === 'AI_UNAVAILABLE' && (
-            <p className="mt-3 text-xs text-amber-800">No AI-generated clinical guidance was produced.</p>
+            <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50/70 p-3">
+              <p className="text-xs font-semibold text-amber-950">Why no AI response was produced</p>
+              <p className="mt-1 text-xs text-amber-900">
+                {failureReason || 'The AI provider could not produce a response. No AI-generated clinical guidance was produced.'}
+              </p>
+              <p className="mt-2 text-[11px] text-amber-800">
+                This is different from declining AI consent or disabling a capability. Local emergency screening still ran.
+              </p>
+            </div>
           )}
 
           {(keyPoints.length > 0 || nextSteps.length > 0 || questionsForDoctor.length > 0) && (

@@ -19,7 +19,7 @@ export function PrivacyPolicyPage() {
             <p>
               MediBridge AI collects account registration details, optional patient health profiles
               (allergies, medications, chronic conditions, emergency contacts), uploaded medical
-              reports, symptom assistant inputs, and clinician credential verification records
+              reports, health assistant conversations and symptom details, and clinician credential verification records
               solely to provide healthcare navigation and appointment coordination.
             </p>
           </section>

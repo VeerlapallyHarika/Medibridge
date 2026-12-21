@@ -1,8 +1,8 @@
 import { Link } from 'react-router-dom';
 import {
-  Activity,
   ArrowRight,
   Bell,
+  Bot,
   Calendar,
   CalendarPlus,
   FileSearch,
@@ -43,9 +43,9 @@ export function PatientDashboardPage() {
         </div>
         <div className="flex flex-wrap gap-2.5">
           <Button variant="secondary" size="sm" asChild>
-            <Link to="/patient/symptom-assistant">
-              <Activity className="h-4 w-4" aria-hidden="true" />
-              Symptom Assistant
+            <Link to="/patient/assistant">
+              <Bot className="h-4 w-4" aria-hidden="true" />
+              Health Assistant
             </Link>
           </Button>
           <Button
@@ -66,10 +66,10 @@ export function PatientDashboardPage() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {[
           {
-            title: 'AI Symptom Assistant',
-            desc: 'Guided symptom navigation & red-flag check',
-            to: '/patient/symptom-assistant',
-            icon: Activity,
+            title: 'Health Assistant',
+            desc: 'Symptom context, guidance & red-flag checks',
+            to: '/patient/assistant',
+            icon: Bot,
           },
           {
             title: 'Analyze Lab PDF',
@@ -256,45 +256,6 @@ export function PatientDashboardPage() {
                         <Link to="/patient/report-analyzer">Analyze a Report</Link>
                       </Button>
                     }
-                  />
-                )}
-              </CardContent>
-            </Card>
-
-            {/* Recent AI Assessments */}
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0">
-                <CardTitle className="text-base">Recent AI Assessments</CardTitle>
-                <Button variant="ghost" size="sm" asChild>
-                  <Link to="/patient/symptom-assistant">New</Link>
-                </Button>
-              </CardHeader>
-              <CardContent>
-                {data.recentAssessments.length > 0 ? (
-                  <div className="space-y-2.5">
-                    {data.recentAssessments.map((session) => (
-                      <Link
-                        key={session.sessionId}
-                        to={`/patient/symptom-assistant?session=${session.sessionId}`}
-                        className="block rounded-lg border border-border p-3 hover:bg-muted/40"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <StatusBadge status={session.urgencyLevel} />
-                          <span className="text-[11px] text-muted-foreground">
-                            {formatDate(session.createdAt)}
-                          </span>
-                        </div>
-                        <p className="mt-1.5 line-clamp-2 text-xs font-medium text-navy-900">
-                          {session.primarySymptoms}
-                        </p>
-                      </Link>
-                    ))}
-                  </div>
-                ) : (
-                  <EmptyState
-                    icon={Activity}
-                    title="No symptom assessments yet"
-                    description="Start a guided check to review explainable next steps."
                   />
                 )}
               </CardContent>

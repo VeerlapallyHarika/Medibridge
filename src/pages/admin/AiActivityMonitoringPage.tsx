@@ -39,7 +39,7 @@ export function AiActivityMonitoringPage() {
     <div className="space-y-6">
       <PageHeader
         title="AI Activity Monitoring"
-        description="Monitor AI Symptom Assistant and Report Analyzer safety telemetry, emergency flags, and disclaimer compliance."
+        description="Monitor Health Assistant and Report Analyzer safety telemetry, emergency flags, and disclaimer compliance."
       />
 
       <Card>
@@ -51,7 +51,7 @@ export function AiActivityMonitoringPage() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="ALL">All AI Features</SelectItem>
-                <SelectItem value="SYMPTOM_ASSISTANT">AI Symptom Assistant</SelectItem>
+                <SelectItem value="MULTI_AGENT_ASSISTANT">Health Assistant</SelectItem>
                 <SelectItem value="REPORT_ANALYZER">Medical Report Analyzer</SelectItem>
               </SelectContent>
             </Select>
@@ -76,7 +76,7 @@ export function AiActivityMonitoringPage() {
         isEmpty={logs.length === 0}
         emptyIcon={Activity}
         emptyTitle="No AI activity logs recorded"
-        emptyDescription="AI safety and performance telemetry appears here as patients use the Symptom Assistant or Report Analyzer."
+        emptyDescription="AI safety and performance telemetry appears here as patients use the Health Assistant or Report Analyzer."
         onRetry={() => void refetch()}
       >
         <div className="overflow-x-auto rounded-xl border border-border bg-white shadow-soft">

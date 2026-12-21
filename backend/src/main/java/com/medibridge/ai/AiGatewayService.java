@@ -7,12 +7,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import java.net.URI;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Central AI gateway. Enforces configuration checks, request limits, rate limits,
@@ -26,6 +28,7 @@ public class AiGatewayService {
     private final AppProperties appProperties;
     private final List<AiProvider> providers;
     private final Map<String, Deque<Long>> rateBuckets = new ConcurrentHashMap<>();
+    private final AtomicBoolean configurationLogged = new AtomicBoolean(false);
 
     public AiGatewayService(AppProperties appProperties, List<AiProvider> providers) {
         this.appProperties = appProperties;
@@ -41,6 +44,7 @@ public class AiGatewayService {
     }
 
     public void assertConfigured() {
+        logConfigurationOnce();
         if (!appProperties.getAi().isConfigured()) {
             throw new ServiceUnavailableException(
                     "AI service is not configured. An administrator must set AI_PROVIDER, AI_BASE_URL, AI_MODEL, and AI_API_KEY before AI-assisted features can run.");
@@ -104,6 +108,55 @@ public class AiGatewayService {
             throw new ServiceUnavailableException(last.getMessage());
         }
         throw new ServiceUnavailableException("The AI service is temporarily unavailable. No AI-generated medical guidance was produced.");
+    }
+
+    /**
+     * Log a safe fingerprint once per JVM so operators can tell a stale/misconfigured process from a
+     * live provider failure. Never logs the API key, full URL/query string, prompts, or patient data.
+     */
+    private void logConfigurationOnce() {
+        if (!configurationLogged.compareAndSet(false, true)) {
+            return;
+        }
+        AppProperties.Ai ai = appProperties.getAi();
+        log.info("AI gateway configuration provider={}, model={}, baseUrlHost={}, apiKeyConfigured={}, maxOutputTokens={}, reasoningEffort={}",
+                safeConfig(ai.getProvider()),
+                safeConfig(ai.getModel()),
+                safeEndpointHost(ai.getBaseUrl()),
+                ai.getApiKey() != null && !ai.getApiKey().isBlank(),
+                ai.getMaxOutputTokens(),
+                safeConfig(ai.getReasoningEffort()));
+    }
+
+    private String safeConfig(String value) {
+        if (value == null || value.isBlank()) {
+            return "unconfigured";
+        }
+        return value.replaceAll("[\\r\\n\\t]", " ").trim();
+    }
+
+    private String safeEndpointHost(String baseUrl) {
+        if (baseUrl == null || baseUrl.isBlank()) {
+            return "unconfigured";
+        }
+        try {
+            URI uri = URI.create(baseUrl.trim());
+            String host = uri.getHost();
+            if (host == null || host.isBlank()) {
+                return "invalid";
+            }
+            StringBuilder value = new StringBuilder();
+            if (uri.getScheme() != null) {
+                value.append(uri.getScheme()).append("://");
+            }
+            value.append(host);
+            if (uri.getPort() > 0) {
+                value.append(':').append(uri.getPort());
+            }
+            return value.toString();
+        } catch (Exception e) {
+            return "invalid";
+        }
     }
 
     private AiProvider resolveProvider() {

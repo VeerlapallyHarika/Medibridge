@@ -1,4 +1,4 @@
 -------------------------------------------------------------------------------
 Test set: com.medibridge.assistant.AssistantPhase1IntegrationTest
 -------------------------------------------------------------------------------
-Tests run: 14, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 12.85 s -- in com.medibridge.assistant.AssistantPhase1IntegrationTest
+Tests run: 14, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 32.78 s -- in com.medibridge.assistant.AssistantPhase1IntegrationTest

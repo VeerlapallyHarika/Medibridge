@@ -16,9 +16,6 @@ public class PlatformSettings {
     @Id
     private Integer id = 1;
 
-    @Column(name = "symptom_assistant_enabled", nullable = false)
-    private boolean symptomAssistantEnabled = true;
-
     @Column(name = "report_analyzer_enabled", nullable = false)
     private boolean reportAnalyzerEnabled = true;
 
@@ -55,14 +52,6 @@ public class PlatformSettings {
 
     public void setId(Integer id) {
         this.id = id;
-    }
-
-    public boolean isSymptomAssistantEnabled() {
-        return symptomAssistantEnabled;
-    }
-
-    public void setSymptomAssistantEnabled(boolean symptomAssistantEnabled) {
-        this.symptomAssistantEnabled = symptomAssistantEnabled;
     }
 
     public boolean isReportAnalyzerEnabled() {

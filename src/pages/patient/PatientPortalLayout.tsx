@@ -1,5 +1,4 @@
 import {
-  Activity,
   Bell,
   Bot,
   Building2,
@@ -14,7 +13,6 @@ import { PortalLayout, type PortalNavItem } from '@/components/layout/PortalLayo
 const PATIENT_NAV: PortalNavItem[] = [
   { label: 'Dashboard', to: '/patient/dashboard', icon: LayoutDashboard, end: true },
   { label: 'Health Assistant', to: '/patient/assistant', icon: Bot },
-  { label: 'AI Symptom Assistant', to: '/patient/symptom-assistant', icon: Activity },
   { label: 'My Reports', to: '/patient/reports', icon: FolderHeart },
   { label: 'Find Hospitals & Doctors', to: '/patient/hospitals', icon: Building2 },
   { label: 'My Appointments', to: '/patient/appointments', icon: Calendar, end: true },

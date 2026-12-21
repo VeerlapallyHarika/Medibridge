@@ -83,7 +83,7 @@ export interface AiActivityLog {
   id: string;
   timestamp: string;
   sessionId: string;
-  featureType: 'SYMPTOM_ASSISTANT' | 'REPORT_ANALYZER';
+  featureType: string;
   userRole: UserRole;
   urgencyOrStatus: string;
   emergencyFlagged: boolean;
@@ -94,7 +94,6 @@ export interface AiActivityLog {
 }
 
 export interface PlatformSettings {
-  symptomAssistantEnabled: boolean;
   reportAnalyzerEnabled: boolean;
   requireDoctorVerificationBeforeBooking: boolean;
   requireHospitalVerificationBeforeListing: boolean;

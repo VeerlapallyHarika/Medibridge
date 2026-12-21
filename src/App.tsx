@@ -24,7 +24,6 @@ import { NotFoundPage } from '@/pages/NotFoundPage';
 import { PatientPortalLayout } from '@/pages/patient/PatientPortalLayout';
 import { PatientDashboardPage } from '@/pages/patient/PatientDashboardPage';
 import { MultiAgentAssistantPage } from '@/pages/patient/MultiAgentAssistantPage';
-import { SymptomAssistantPage } from '@/pages/patient/SymptomAssistantPage';
 import { ReportAnalyzerPage } from '@/pages/patient/ReportAnalyzerPage';
 import { MyReportsPage } from '@/pages/patient/MyReportsPage';
 import { PatientHospitalsPage } from '@/pages/patient/PatientHospitalsPage';
@@ -99,7 +98,6 @@ export function App() {
           <Route index element={<Navigate to="/patient/dashboard" replace />} />
           <Route path="dashboard" element={<PatientDashboardPage />} />
           <Route path="assistant" element={<MultiAgentAssistantPage />} />
-          <Route path="symptom-assistant" element={<SymptomAssistantPage />} />
           <Route path="report-analyzer" element={<ReportAnalyzerPage />} />
           <Route path="reports" element={<MyReportsPage />} />
           <Route path="hospitals" element={<PatientHospitalsPage />} />
