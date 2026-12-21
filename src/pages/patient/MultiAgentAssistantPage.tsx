@@ -630,7 +630,7 @@ export function MultiAgentAssistantPage() {
                   </div>
                 </div>
 
-                <div className="flex-1 overflow-y-auto bg-slate-50/40 px-4 py-5 sm:px-5">
+                <div className="flex-1 bg-slate-50/40 px-4 py-5 sm:px-5">
                   {!selectedConversationId && (messages ?? []).length === 0 ? (
                     <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center py-10 text-center">
                       <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-teal-100 text-teal-700">
