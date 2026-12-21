@@ -28,11 +28,21 @@ public class AssistantRoutingPolicy {
     );
 
     private static final Set<String> EDUCATION_TERMS = Set.of(
-            "what is", "what are", "explain", "understand", "how can i", "how do i", "prevent",
-            "prevention", "healthy", "health", "diet", "nutrition", "exercise",
-            "lifestyle", "vaccine", "medication", "medicine", "side effect", "sleep", "stress",
-            "hydrate", "hygiene", "blood pressure", "cholesterol", "diabetes", "asthma",
-            "flu", "cold", "covid", "allergy", "vitamin"
+            "what is", "what are", "what causes", "causes of", "common causes", "symptoms of",
+            "explain", "understand", "tell me about", "information about", "info about",
+            "how can i", "how do i", "how to prevent", "how to manage", "how to reduce",
+            "how to lower", "how to improve", "prevent", "prevention", "self-care", "self care",
+            "healthy", "health", "diet", "nutrition", "exercise", "lifestyle", "vaccine",
+            "medication", "medications", "medicine", "side effect", "sleep", "stress",
+            "hydrate", "hygiene", "blood pressure", "hypertension", "cholesterol", "diabetes",
+            "blood sugar", "asthma", "flu", "cold", "covid", "allergy", "vitamin", "anemia",
+            "risk factor", "risk factors", "treatment", "management", "why do", "why does",
+            "why is", "why are"
+    );
+
+    private static final Set<String> PERSONAL_SYMPTOM_MARKERS = Set.of(
+            "i have", "i've", "i am", "i'm", "experiencing", "suffering", "feeling",
+            "my", "since yesterday", "since last", "for days", "for weeks", "for hours"
     );
 
     private static final Set<String> REPORT_TERMS = Set.of(
@@ -44,6 +54,13 @@ public class AssistantRoutingPolicy {
     private static final Set<String> EXPLANATION_TERMS = Set.of(
             "why", "reason", "reasoning", "how did you", "evidence", "uncertain", "uncertainty",
             "limitations", "confidence", "how sure", "what does this mean", "understand", "break down"
+    );
+
+    private static final Set<String> FOLLOW_UP_TERMS = Set.of(
+            "tell me more", "more about", "what about", "can you explain", "explain that",
+            "explain this", "simplify", "simpler", "in simple", "meaning of", "what does",
+            "how does", "how is", "is it safe", "should i", "can i", "do i need",
+            "what next", "next steps"
     );
 
     private final AssistantFeatureGate featureGate;
@@ -74,10 +91,11 @@ public class AssistantRoutingPolicy {
             );
         }
 
-        boolean symptomIntent = looksLikeSymptomRequest(userMessage, symptomContext);
-        boolean educationIntent = looksLikeHealthEducation(normalized);
-        boolean reportIntent = looksLikeReportRequest(normalized, userMessage);
-        boolean explanationIntent = looksLikeExplanationRequest(normalized);
+        IntentSignals intents = detectIntents(userMessage, symptomContext);
+        boolean symptomIntent = intents.symptomIntent();
+        boolean educationIntent = intents.educationIntent();
+        boolean reportIntent = intents.reportIntent();
+        boolean explanationIntent = intents.explanationIntent();
 
         if (symptomIntent) {
             if (featureGate.isAgentEnabled(AssistantAgentType.SYMPTOM_ANALYSIS)) {
@@ -115,8 +133,8 @@ public class AssistantRoutingPolicy {
             reasons.add("Explainability is selected to provide evidence, reasoning summary, uncertainty, and limitations for this response.");
         }
 
-        // General guidance is for general health questions when not asking for report-grounded analysis.
-        if (educationIntent && !reportIntent) {
+        // General guidance is for general health questions when not routing to symptom or report-grounded analysis.
+        if (educationIntent && !reportIntent && !symptomIntent) {
             if (featureGate.isAgentEnabled(AssistantAgentType.GENERAL_GUIDANCE)) {
                 selected.add(AssistantAgentType.GENERAL_GUIDANCE);
                 reasons.add("A non-symptom health education request was detected and the general-guidance capability is enabled.");
@@ -147,17 +165,36 @@ public class AssistantRoutingPolicy {
         );
     }
 
-    private boolean looksLikeSymptomRequest(String message, AssistantDtos.SymptomContext context) {
-        if (context != null) {
-            if (hasText(context.primarySymptoms()) || hasText(context.duration())
-                    || hasText(context.severity()) || context.age() != null
-                    || context.redFlagChecklist() != null) {
-                return true;
-            }
+    public IntentSignals detectIntents(String userMessage, AssistantDtos.SymptomContext symptomContext) {
+        String normalized = normalize(userMessage);
+        boolean structuredSymptom = hasStructuredSymptomContext(symptomContext);
+        boolean rawSymptom = structuredSymptom || hasAnyTerm(normalized, SYMPTOM_TERMS);
+        boolean educationIntent = looksLikeHealthEducation(normalized);
+        boolean reportIntent = looksLikeReportRequest(normalized, userMessage);
+        boolean explanationIntent = looksLikeExplanationRequest(normalized);
+
+        // Pure general health-education questions that mention a symptom term (e.g., "What is migraine? Explain...")
+        // should route to GENERAL_GUIDANCE unless structured symptom context or personal symptom phrasing is present.
+        boolean symptomIntent = structuredSymptom
+                || (rawSymptom && (!educationIntent || hasAnyTerm(normalized, PERSONAL_SYMPTOM_MARKERS)));
+
+        return new IntentSignals(symptomIntent, educationIntent, reportIntent, explanationIntent);
+    }
+
+    private boolean hasStructuredSymptomContext(AssistantDtos.SymptomContext context) {
+        if (context == null) {
+            return false;
         }
-        String lower = message == null ? "" : message.toLowerCase(Locale.ROOT);
-        for (String term : SYMPTOM_TERMS) {
-            if (containsToken(lower, term)) {
+        return hasText(context.primarySymptoms())
+                || hasText(context.duration())
+                || hasText(context.severity())
+                || context.age() != null
+                || context.redFlagChecklist() != null;
+    }
+
+    private boolean hasAnyTerm(String normalized, Set<String> terms) {
+        for (String term : terms) {
+            if (containsToken(normalized, term)) {
                 return true;
             }
         }
@@ -165,19 +202,12 @@ public class AssistantRoutingPolicy {
     }
 
     private boolean looksLikeHealthEducation(String normalized) {
-        for (String term : EDUCATION_TERMS) {
-            if (containsToken(normalized, term)) {
-                return true;
-            }
-        }
-        return false;
+        return hasAnyTerm(normalized, EDUCATION_TERMS) || hasAnyTerm(normalized, FOLLOW_UP_TERMS);
     }
 
     private boolean looksLikeReportRequest(String normalized, String original) {
-        for (String term : REPORT_TERMS) {
-            if (containsToken(normalized, term)) {
-                return true;
-            }
+        if (hasAnyTerm(normalized, REPORT_TERMS)) {
+            return true;
         }
         // explicit report UUID reference counts as report intent when the user mentions report
         if (original != null
@@ -190,12 +220,15 @@ public class AssistantRoutingPolicy {
 
     private boolean looksLikeExplanationRequest(String normalized) {
         // avoid matching "explain" as general education only when used alone; explanation agent is additive/safe.
-        for (String term : EXPLANATION_TERMS) {
-            if (containsToken(normalized, term)) {
-                return true;
-            }
-        }
-        return false;
+        return hasAnyTerm(normalized, EXPLANATION_TERMS);
+    }
+
+    public record IntentSignals(
+            boolean symptomIntent,
+            boolean educationIntent,
+            boolean reportIntent,
+            boolean explanationIntent
+    ) {
     }
 
     private static boolean containsToken(String normalized, String term) {

@@ -116,7 +116,23 @@ public class GeneralGuidanceAgent implements AssistantAgent {
                 "ASSISTANT_CONVERSATION"
         ).getSanitizedInput();
 
-        String userPrompt = "Patient question:\n" + sanitized + "\n\nLocale: " + request.locale();
+        StringBuilder prompt = new StringBuilder();
+        // Include limited recent conversation context for follow-up continuity (no hidden reasoning, no extra PII).
+        if (request.recentTurns() != null && !request.recentTurns().isEmpty()) {
+            prompt.append("Recent conversation context (most recent last, for continuity only):\n");
+            for (AssistantAgentRequest.ConversationTurn turn : request.recentTurns()) {
+                String turnRole = turn.role() == null ? "UNKNOWN" : turn.role().name();
+                String content = turn.content() == null ? "" : turn.content();
+                // Defense-in-depth cap per turn
+                if (content.length() > 800) {
+                    content = content.substring(0, 800) + "...";
+                }
+                prompt.append(turnRole).append(": ").append(content).append("\n");
+            }
+            prompt.append("\n");
+        }
+        prompt.append("Current patient question:\n").append(sanitized)
+                .append("\n\nLocale: ").append(request.locale());
 
         AiProvider.AiProviderResponse response;
         try {
@@ -124,7 +140,7 @@ public class GeneralGuidanceAgent implements AssistantAgent {
                     userId,
                     List.of(
                             new AiProvider.AiMessage("system", SYSTEM_PROMPT),
-                            new AiProvider.AiMessage("user", userPrompt)
+                            new AiProvider.AiMessage("user", prompt.toString())
                     ),
                     "ASSISTANT_GENERAL_GUIDANCE"
             );

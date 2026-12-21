@@ -107,6 +107,7 @@ export type AssistantResponseType =
   | 'REPORT_ANALYSIS'
   | 'GENERAL_GUIDANCE'
   | 'AI_UNAVAILABLE'
+  | 'CAPABILITY_DISABLED'
   | 'OUT_OF_SCOPE';
 
 export type AssistantRunStatus =

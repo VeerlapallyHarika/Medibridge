@@ -170,12 +170,12 @@ public class AppProperties {
      */
     public static class Assistant {
         private boolean enabled = false;
-        private boolean symptomAnalysisAgentEnabled = false;
-        private boolean reportAnalysisAgentEnabled = false;
-        private boolean knowledgeRetrievalAgentEnabled = false;
+        private boolean symptomAnalysisAgentEnabled = true;
+        private boolean reportAnalysisAgentEnabled = true;
+        private boolean knowledgeRetrievalAgentEnabled = true;
         private boolean recommendationAgentEnabled = false;
-        private boolean explainabilityAgentEnabled = false;
-        private boolean generalGuidanceAgentEnabled = false;
+        private boolean explainabilityAgentEnabled = true;
+        private boolean generalGuidanceAgentEnabled = true;
         private boolean longTermMemoryEnabled = false;
         private int maxAgentsPerRun = 5;
         private int maxMessageChars = 20000;

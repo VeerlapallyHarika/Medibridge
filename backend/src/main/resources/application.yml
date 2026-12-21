@@ -47,14 +47,15 @@ app:
     max-requests-per-minute: ${AI_MAX_REQUESTS_PER_MINUTE:10}
     reasoning-effort: ${AI_REASONING_EFFORT:low}
   assistant:
-    # Phase 0 foundation is intentionally dark. Enable only after later phases are approved.
+    # Assistant is dark by default. When enabled, supported Phase 3 capabilities default on
+    # (can be explicitly disabled per capability via env flags). Master switch still controls exposure.
     enabled: ${ASSISTANT_ENABLED:false}
-    symptom-analysis-agent-enabled: ${ASSISTANT_SYMPTOM_AGENT_ENABLED:false}
-    report-analysis-agent-enabled: ${ASSISTANT_REPORT_AGENT_ENABLED:false}
-    knowledge-retrieval-agent-enabled: ${ASSISTANT_KNOWLEDGE_AGENT_ENABLED:false}
+    symptom-analysis-agent-enabled: ${ASSISTANT_SYMPTOM_AGENT_ENABLED:true}
+    report-analysis-agent-enabled: ${ASSISTANT_REPORT_AGENT_ENABLED:true}
+    knowledge-retrieval-agent-enabled: ${ASSISTANT_KNOWLEDGE_AGENT_ENABLED:true}
     recommendation-agent-enabled: ${ASSISTANT_RECOMMENDATION_AGENT_ENABLED:false}
-    explainability-agent-enabled: ${ASSISTANT_EXPLAINABILITY_AGENT_ENABLED:false}
-    general-guidance-agent-enabled: ${ASSISTANT_GENERAL_GUIDANCE_AGENT_ENABLED:false}
+    explainability-agent-enabled: ${ASSISTANT_EXPLAINABILITY_AGENT_ENABLED:true}
+    general-guidance-agent-enabled: ${ASSISTANT_GENERAL_GUIDANCE_AGENT_ENABLED:true}
     long-term-memory-enabled: ${ASSISTANT_LONG_TERM_MEMORY_ENABLED:false}
     max-agents-per-run: ${ASSISTANT_MAX_AGENTS_PER_RUN:5}
     max-message-chars: ${ASSISTANT_MAX_MESSAGE_CHARS:20000}

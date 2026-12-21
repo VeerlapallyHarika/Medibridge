@@ -18,6 +18,8 @@ import com.medibridge.assessment.EmergencyScreeningRules;
 import com.medibridge.config.JsonHelper;
 import com.medibridge.exception.BadRequestException;
 import com.medibridge.exception.ServiceUnavailableException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -38,6 +40,8 @@ import java.util.Set;
  */
 @Service
 public class AssistantOrchestrationService {
+
+    private static final Logger log = LoggerFactory.getLogger(AssistantOrchestrationService.class);
 
     private static final String CLINICAL_DISCLAIMER =
             "MediBridge provides informational healthcare navigation and general health education only. "
@@ -241,6 +245,7 @@ public class AssistantOrchestrationService {
                     "MEDIUM", "BLOCKED", "Assistant input was rejected by security validation; no AI output was produced.");
             throw ex;
         } catch (RuntimeException ex) {
+            log.warn("Assistant run failed safely (runId={}, type={}): {}", run.getId(), ex.getClass().getSimpleName(), ex.getMessage(), ex);
             persistenceService.recordAgentResults(userId, run.getId(), results);
             persistenceService.completeRun(userId, run.getId(), AssistantRunStatus.FAILED, "ORCHESTRATION_ERROR");
             auditService.recordEvent(userId, actorEmail, actorRole,
@@ -264,6 +269,7 @@ public class AssistantOrchestrationService {
             boolean emergencyTriggered
     ) {
         Map<String, Object> patientContext = new LinkedHashMap<>();
+        // Only minimum necessary context is sent to agents/LLM. Never include raw profile identifiers beyond IDs.
         patientContext.put("symptomContext", request.symptomContext());
         patientContext.put("userId", userId);
         patientContext.put("actorEmail", actorEmail);
@@ -271,6 +277,12 @@ public class AssistantOrchestrationService {
         patientContext.put("emergencyTriggered", emergencyTriggered);
         patientContext.put("conversationPatientId", conversation.getPatientId());
         Set<AssistantCapability> capabilities = capabilitiesFor(decision.selectedAgents());
+
+        // Limited recent-turn context for continuity (scoped to this patient's conversation).
+        // Excludes the just-persisted current user message; capped to avoid context overflow.
+        List<AssistantAgentRequest.ConversationTurn> recentTurns =
+                persistenceService.getRecentTurns(userId, conversation.getId(), 8);
+
         return new AssistantAgentRequest(
                 run.getId(),
                 conversation.getId(),
@@ -280,7 +292,7 @@ public class AssistantOrchestrationService {
                 capabilities,
                 aiConsentGranted,
                 featureGate.isLongTermMemoryEnabled(),
-                List.of(),
+                recentTurns,
                 patientContext,
                 Instant.now()
         );
@@ -291,10 +303,13 @@ public class AssistantOrchestrationService {
         for (AssistantAgentType type : types) {
             switch (type) {
                 case SYMPTOM_ANALYSIS -> capabilities.add(AssistantCapability.SYMPTOM_ANALYSIS);
+                case REPORT_ANALYSIS -> capabilities.add(AssistantCapability.REPORT_ANALYSIS);
+                case KNOWLEDGE_RETRIEVAL -> capabilities.add(AssistantCapability.KNOWLEDGE_RETRIEVAL);
+                case EXPLAINABILITY -> capabilities.add(AssistantCapability.EXPLANATION);
                 case GENERAL_GUIDANCE -> capabilities.add(AssistantCapability.GENERAL_GUIDANCE);
                 case SAFETY -> capabilities.add(AssistantCapability.EMERGENCY_SCREENING);
                 default -> {
-                    // Phase 1 routes only the capabilities above.
+                    // Unsupported/disabled capabilities are not requested.
                 }
             }
         }
@@ -612,8 +627,13 @@ public class AssistantOrchestrationService {
             return fallbackPlan(general, results, retentionDays, aiConsentGranted);
         }
 
+        AssistantRoutingPolicy.IntentSignals intents = routingPolicy.detectIntents(rawMessage, null);
+        boolean capabilityDisabledByConfig = (intents.symptomIntent() && !featureGate.isAgentEnabled(AssistantAgentType.SYMPTOM_ANALYSIS))
+                || (intents.reportIntent() && !featureGate.isAgentEnabled(AssistantAgentType.REPORT_ANALYSIS))
+                || (intents.educationIntent() && !intents.reportIntent() && !featureGate.isAgentEnabled(AssistantAgentType.GENERAL_GUIDANCE));
+
         Map<String, Object> output = new LinkedHashMap<>();
-        output.put("responseType", "OUT_OF_SCOPE");
+        output.put("responseType", capabilityDisabledByConfig ? "CAPABILITY_DISABLED" : "OUT_OF_SCOPE");
         output.put("urgencyLevel", "ROUTINE_CARE");
         output.put("emergencyAlertTriggered", false);
         output.put("aiUsed", false);
@@ -622,18 +642,30 @@ public class AssistantOrchestrationService {
         output.put("retentionNote", retentionNote(retentionDays));
         output.put("localScreening", screeningDisclosure(aiConsentGranted));
         output.put("routingReasons", decision.reasons());
-        String content = "I can help with symptom assessment when you provide the required details, general health-education questions, or questions about an uploaded lab/report. "
-                + "I did not send this message to an AI model because it did not match an enabled assistant capability. "
-                + NO_EMERGENCY_DISCLOSURE + " " + retentionNote(retentionDays);
+
+        String content;
+        List<String> nextSteps;
+        if (capabilityDisabledByConfig) {
+            content = "This request matches an assistant capability that is currently disabled in this deployment, so I could not process it with that capability. "
+                    + "No AI-generated medical guidance was produced. "
+                    + NO_EMERGENCY_DISCLOSURE + " " + retentionNote(retentionDays);
+            nextSteps = List.of("Contact an administrator to enable the required assistant capability, or use an available MediBridge workflow.");
+        } else {
+            content = "I can help with symptom assessment when you provide the required details, general health-education questions, or questions about an uploaded lab/report. "
+                    + "I did not send this message to an AI model because it did not match a supported assistant capability. "
+                    + NO_EMERGENCY_DISCLOSURE + " " + retentionNote(retentionDays);
+            nextSteps = List.of("Rephrase your question as a symptom assessment request, a general health-education question, or a question about an uploaded lab/report.");
+        }
+
         return new ResponsePlan(
-                "OUT_OF_SCOPE",
+                capabilityDisabledByConfig ? "CAPABILITY_DISABLED" : "OUT_OF_SCOPE",
                 "ROUTINE_CARE",
                 false,
                 content,
                 output,
                 AssistantRunStatus.BLOCKED,
-                "OUT_OF_SCOPE",
-                List.of("Rephrase your question as a symptom assessment request or a general health-education question."),
+                capabilityDisabledByConfig ? "CAPABILITY_DISABLED" : "OUT_OF_SCOPE",
+                nextSteps,
                 List.of(NO_EMERGENCY_DISCLOSURE),
                 List.of(),
                 List.of(),

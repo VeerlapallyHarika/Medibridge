@@ -59,8 +59,10 @@ const RESPONSE_TYPE_LABELS: Record<string, string> = {
   CONSENT_REQUIRED: 'Consent required',
   CLARIFICATION: 'More information needed',
   SYMPTOM_ASSESSMENT: 'Symptom assessment guidance',
+  REPORT_ANALYSIS: 'Medical report analysis',
   GENERAL_GUIDANCE: 'General health education',
   AI_UNAVAILABLE: 'Assistant temporarily unavailable',
+  CAPABILITY_DISABLED: 'Assistant capability disabled',
   OUT_OF_SCOPE: 'Outside enabled assistant capabilities',
 };
 

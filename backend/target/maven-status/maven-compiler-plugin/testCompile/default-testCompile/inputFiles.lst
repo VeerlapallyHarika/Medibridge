@@ -4,6 +4,8 @@ C:\Projects\Medibridge\backend\src\test\java\com\medibridge\assistant\agent\Assi
 C:\Projects\Medibridge\backend\src\test\java\com\medibridge\assistant\AssistantFoundationIntegrationTest.java
 C:\Projects\Medibridge\backend\src\test\java\com\medibridge\assistant\AssistantPhase1IntegrationTest.java
 C:\Projects\Medibridge\backend\src\test\java\com\medibridge\assistant\AssistantPhase2IntegrationTest.java
+C:\Projects\Medibridge\backend\src\test\java\com\medibridge\assistant\AssistantPhase3RoutingRegressionIntegrationTest.java
+C:\Projects\Medibridge\backend\src\test\java\com\medibridge\assistant\AssistantRoutingPolicyTest.java
 C:\Projects\Medibridge\backend\src\test\java\com\medibridge\MediBridgeIntegrationTest.java
 C:\Projects\Medibridge\backend\src\test\java\com\medibridge\Phase3AiSecurityIntegrationTest.java
 C:\Projects\Medibridge\backend\src\test\java\com\medibridge\report\PdfReportParserServiceTest.java
