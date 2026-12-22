@@ -72,9 +72,9 @@ export function PortalLayout({
   );
 
   return (
-    <div className="flex min-h-screen bg-background">
+    <div className="flex h-dvh max-w-full overflow-hidden bg-background">
       {/* Desktop Sidebar */}
-      <aside className="hidden w-64 shrink-0 flex-col border-r border-border bg-white lg:flex">
+      <aside className="hidden h-full min-h-0 w-64 shrink-0 flex-col overflow-hidden border-r border-border bg-white lg:flex">
         <div className="flex h-16 items-center border-b border-border px-5">
           <BrandLogo to="/" />
         </div>
@@ -104,7 +104,7 @@ export function PortalLayout({
             onClick={() => setSidebarOpen(false)}
             aria-hidden="true"
           />
-          <aside className="relative z-10 flex w-72 max-w-[85vw] flex-col bg-white shadow-elevated">
+          <aside className="relative z-10 flex h-full min-h-0 w-72 max-w-[85vw] flex-col overflow-hidden bg-white shadow-elevated">
             <div className="flex h-16 items-center justify-between border-b border-border px-5">
               <BrandLogo to="/" />
               <button
@@ -139,8 +139,8 @@ export function PortalLayout({
       )}
 
       {/* Main Content Area */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-border bg-white/95 px-4 backdrop-blur-md sm:px-6">
+      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-4 border-b border-border bg-white/95 px-4 backdrop-blur-md sm:px-6">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -204,8 +204,8 @@ export function PortalLayout({
           </DropdownMenu>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8">
-          <div className="mx-auto max-w-6xl">
+        <main className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 lg:p-8">
+          <div className="mx-auto w-full min-w-0 max-w-6xl">
             <Outlet />
           </div>
         </main>

@@ -1,3 +1,4 @@
+
 $envFile = Join-Path $PSScriptRoot ".env"
 
 if (!(Test-Path $envFile)) {

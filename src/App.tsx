@@ -98,8 +98,7 @@ export function App() {
           <Route path="dashboard" element={<PatientDashboardPage />} />
           <Route path="assistant" element={<MultiAgentAssistantPage />} />
           <Route path="symptom-assistant" element={<Navigate to="/patient/assistant" replace />} />
-          <Route path="report-analyzer" element={<Navigate to="/patient/assistant" replace />} />
-          <Route path="reports" element={<MyReportsPage />} />
+          <Route path="report-analyzer" element={<Navigate to="/patient/assistant" replace />} />          <Route path="reports" element={<MyReportsPage />} />
           <Route path="hospitals" element={<PatientHospitalsPage />} />
           <Route path="hospitals/:hospitalId" element={<PatientHospitalProfilePage />} />
           <Route path="doctors" element={<Navigate to="/patient/hospitals?tab=doctors" replace />} />

@@ -1,10 +1,5 @@
 import { apiRequest, buildQueryString, uploadMultipart } from './client';
-import type {
-  MedicalReport,
-  SymptomAssessmentInput,
-  SymptomAssessmentResult,
-  SymptomSessionSummary,
-} from '@/types/ai';
+import type { MedicalReport } from '@/types/ai';
 import type { NotificationItem } from '@/types/admin';
 import type { ApiMessageResponse, PaginatedResponse } from '@/types/common';
 import type {
@@ -26,7 +21,6 @@ export interface PatientAccountSettings {
 export interface PatientDashboardData {
   upcomingAppointment: Appointment | null;
   recentReports: MedicalReport[];
-  recentAssessments: SymptomSessionSummary[];
   unreadNotificationsCount: number;
   profileCompletionPercentage: number;
 }
@@ -45,23 +39,6 @@ export const patientService = {
       method: 'PUT',
       body: payload,
     });
-  },
-
-  submitSymptomAssessment(payload: SymptomAssessmentInput): Promise<SymptomAssessmentResult> {
-    return apiRequest<SymptomAssessmentResult>('/patient/ai/symptom-assessments', {
-      method: 'POST',
-      body: payload,
-    });
-  },
-
-  getSymptomSessions(): Promise<SymptomSessionSummary[]> {
-    return apiRequest<SymptomSessionSummary[]>('/patient/ai/symptom-assessments');
-  },
-
-  getSymptomSessionDetail(sessionId: string): Promise<SymptomAssessmentResult> {
-    return apiRequest<SymptomAssessmentResult>(
-      `/patient/ai/symptom-assessments/${encodeURIComponent(sessionId)}`,
-    );
   },
 
   uploadAndAnalyzeReport(

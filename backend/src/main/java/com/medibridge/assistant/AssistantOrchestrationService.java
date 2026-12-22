@@ -334,7 +334,8 @@ public class AssistantOrchestrationService {
                     results.addAll(executeSymptomAndReportConcurrently(baseAgentRequest));
                 } else {
                     for (AssistantAgentType type : selectedAgents) {
-                        if (type == AssistantAgentType.SYMPTOM_ANALYSIS || type == AssistantAgentType.REPORT_ANALYSIS) {
+                        if (type == AssistantAgentType.SYMPTOM_ANALYSIS
+                                || type == AssistantAgentType.REPORT_ANALYSIS) {
                             AssistantAgent agent = agentRegistry.find(type).orElse(null);
                             if (agent != null) {
                                 results.add(agent.execute(baseAgentRequest));
@@ -343,25 +344,36 @@ public class AssistantOrchestrationService {
                     }
                 }
 
-                // Run remaining additive / dependent agents sequentially with prior findings available.
+                // Run remaining additive / dependent agents sequentially.
                 for (AssistantAgentType type : selectedAgents) {
                     if (type == AssistantAgentType.SAFETY
                             || type == AssistantAgentType.SYMPTOM_ANALYSIS
                             || type == AssistantAgentType.REPORT_ANALYSIS) {
                         continue;
                     }
+
                     AssistantAgent agent = agentRegistry.find(type).orElse(null);
                     if (agent == null) {
                         continue;
                     }
-                    AssistantAgentRequest requestForAgent = enrichAgentRequestWithPriorResults(baseAgentRequest, results, type);
+
+                    AssistantAgentRequest requestForAgent =
+                            enrichAgentRequestWithPriorResults(baseAgentRequest, results, type);
+
                     results.add(agent.execute(requestForAgent));
                 }
             }
 
             plan = planResponse(
-                    userId, actorEmail, actorRole, rawMessage, screening, decision, conversationContext,
-                    results, aiConsentGranted);
+                    userId, actorEmail, actorRole, rawMessage, screening, decision,
+                    conversationContext, results, aiConsentGranted);
+
+            if ("AI_UNAVAILABLE".equals(plan.responseType())) {
+                log.warn("Assistant run ended without AI-generated output (runId={}, reason={}).",
+                        run.getId(),
+                        safeLogReason(stringValue(
+                                plan.structuredOutput().get("reason"), "unspecified")));
+            }
             AssistantMessage assistantMessage = persistenceService.appendMessage(
                     userId,
                     conversationId,
@@ -1211,6 +1223,14 @@ public class AssistantOrchestrationService {
             return text;
         }
         return fallback;
+    }
+
+    private String safeLogReason(String reason) {
+        String cleaned = reason == null ? "unspecified" : reason.replaceAll("[\\r\\n\\t]", " ").trim();
+        if (cleaned.isEmpty()) {
+            return "unspecified";
+        }
+        return cleaned.length() > 300 ? cleaned.substring(0, 300) + "..." : cleaned;
     }
 
     private String firstString(Object value, String fallback) {

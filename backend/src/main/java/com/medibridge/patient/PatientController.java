@@ -2,8 +2,6 @@ package com.medibridge.patient;
 
 import com.medibridge.appointment.AppointmentDtos;
 import com.medibridge.appointment.AppointmentService;
-import com.medibridge.assessment.SymptomAssessmentDtos;
-import com.medibridge.assessment.SymptomAssessmentService;
 import com.medibridge.common.ApiMessageResponse;
 import com.medibridge.common.PaginatedResponse;
 import com.medibridge.notification.NotificationDto;
@@ -34,20 +32,17 @@ import java.util.List;
 public class PatientController {
 
     private final PatientService patientService;
-    private final SymptomAssessmentService symptomAssessmentService;
     private final ReportService reportService;
     private final AppointmentService appointmentService;
     private final NotificationService notificationService;
 
     public PatientController(
             PatientService patientService,
-            SymptomAssessmentService symptomAssessmentService,
             ReportService reportService,
             AppointmentService appointmentService,
             NotificationService notificationService
     ) {
         this.patientService = patientService;
-        this.symptomAssessmentService = symptomAssessmentService;
         this.reportService = reportService;
         this.appointmentService = appointmentService;
         this.notificationService = notificationService;
@@ -80,32 +75,6 @@ public class PatientController {
             @Valid @RequestBody PatientDtos.PatientAccountSettingsDto request
     ) {
         return patientService.updateSettings(SecurityUtils.requireCurrentUser().getUserId(), request);
-    }
-
-    @PostMapping("/ai/symptom-assessments")
-    public ResponseEntity<SymptomAssessmentDtos.SymptomAssessmentResult> submitSymptomAssessment(
-            @Valid @RequestBody SymptomAssessmentDtos.SymptomAssessmentInput input
-    ) {
-        SymptomAssessmentDtos.SymptomAssessmentResult result = symptomAssessmentService.assess(
-                SecurityUtils.requireCurrentUser().getUserId(),
-                input
-        );
-        return ResponseEntity.status(HttpStatus.CREATED).body(result);
-    }
-
-    @GetMapping("/ai/symptom-assessments")
-    public List<SymptomAssessmentDtos.SymptomSessionSummary> listSymptomSessions() {
-        return symptomAssessmentService.getSessionsForUser(SecurityUtils.requireCurrentUser().getUserId());
-    }
-
-    @GetMapping("/ai/symptom-assessments/{sessionId}")
-    public SymptomAssessmentDtos.SymptomAssessmentResult getSymptomSessionDetail(
-            @PathVariable String sessionId
-    ) {
-        return symptomAssessmentService.getSessionDetail(
-                SecurityUtils.requireCurrentUser().getUserId(),
-                sessionId
-        );
     }
 
     @PostMapping(value = "/reports/analyze", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

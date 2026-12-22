@@ -434,6 +434,7 @@ function AssistantMessageBubble({
   const recommendedSpecialties = asStringList(output.recommendedSpecialties);
   const emergencyGuidance = asString(output.emergencyGuidance);
   const disclaimer = asString(output.disclaimer);
+  const failureReason = asString(output.reason);
   const isEmergency = responseType === 'EMERGENCY_ESCALATION' || asBoolean(output.emergencyAlertTriggered);
   const isConsentRequired = responseType === 'CONSENT_REQUIRED';
   const isCombined = responseType === 'COMBINED_ANALYSIS';
@@ -507,12 +508,19 @@ function AssistantMessageBubble({
 
           <p className="whitespace-pre-wrap text-sm leading-relaxed text-navy-900">{summary}</p>
 
-          {responseType === 'AI_UNAVAILABLE' && asString(output.reason) && (
-            <div className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900">
-              <span className="font-semibold">Details:</span> {asString(output.reason)}
-            </div>
-          )}
-
+          {responseType === 'AI_UNAVAILABLE' && (
+  <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50/70 p-3">
+    <p className="text-xs font-semibold text-amber-950">
+      Why no AI response was produced
+    </p>
+    <p className="mt-1 text-xs text-amber-900">
+      {failureReason || 'The AI provider could not produce a response. No AI-generated clinical guidance was produced.'}
+    </p>
+    <p className="mt-2 text-[11px] text-amber-800">
+      This is different from declining AI consent or disabling a capability. Local emergency screening still ran.
+    </p>
+  </div>
+)}
           {isConsentRequired && previousUserMessage && (
             <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-teal-200 bg-teal-50/60 p-3">
               <p className="flex-1 text-xs text-navy-800">

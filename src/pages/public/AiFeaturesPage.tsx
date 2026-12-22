@@ -21,7 +21,7 @@ export function AiFeaturesPage() {
           AI built for transparency, safety, and human oversight
         </h1>
         <p className="text-base text-muted-foreground">
-          MediBridge AI pairs guided symptom navigation with structured medical report analysis—while
+          MediBridge AI pairs its main Health Assistant with structured medical report analysis—while
           enforcing strict non-diagnostic guardrails and platform-level AI activity monitoring.
         </p>
       </div>
@@ -34,25 +34,25 @@ export function AiFeaturesPage() {
             <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-lg bg-teal-50 text-teal-700">
               <Activity className="h-5 w-5" aria-hidden="true" />
             </div>
-            <CardTitle className="text-xl">AI Symptom Assistant</CardTitle>
+            <CardTitle className="text-xl">Health Assistant</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4 text-sm text-muted-foreground">
             <p>
-              Designed to help patients organize symptoms before seeking care—without presenting
-              probabilistic guesses as medical diagnoses.
+              One patient-facing assistant combining symptom analysis, general healthcare education,
+              and emergency screening—without presenting probabilistic guesses as diagnoses.
             </p>
             <ul className="space-y-2 text-navy-800">
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" aria-hidden="true" />
-                <span>Structured capture of onset, duration, severity, and medical history</span>
+                <span>Structured symptom context before assessment, with missing details requested</span>
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" aria-hidden="true" />
-                <span>Mandatory emergency warning screening for acute red-flag symptoms</span>
+                <span>Deterministic red-flag escalation before any AI processing</span>
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" aria-hidden="true" />
-                <span>Explainable reasoning factors &amp; tailored questions for your clinician</span>
+                <span>Explainable education and tailored questions for your clinician</span>
               </li>
             </ul>
           </CardContent>

@@ -22,35 +22,6 @@ export interface SymptomAssessmentInput {
   aiProcessingConsentGranted: boolean;
 }
 
-export interface SymptomReasoningFactor {
-  factor: string;
-  impact: 'SUPPORTING' | 'CONTEXTUAL' | 'CAUTION';
-  explanation: string;
-}
-
-export interface SymptomAssessmentResult {
-  sessionId: string;
-  createdAt: string;
-  urgencyLevel: UrgencyLevel;
-  emergencyAlertTriggered: boolean;
-  emergencyGuidance?: string;
-  summary: string;
-  explainableFactors: SymptomReasoningFactor[];
-  recommendedSpecialties: string[];
-  recommendedNextSteps: string[];
-  questionsForDoctor: string[];
-  uncertaintyNotes?: string;
-  disclaimer: string;
-}
-
-export interface SymptomSessionSummary {
-  sessionId: string;
-  primarySymptoms: string;
-  severity: SymptomSeverity;
-  urgencyLevel: UrgencyLevel;
-  createdAt: string;
-}
-
 export type ReportAnalysisStatus =
   | 'PENDING'
   | 'PROCESSING'

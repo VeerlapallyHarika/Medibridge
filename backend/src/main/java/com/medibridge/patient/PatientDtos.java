@@ -1,7 +1,6 @@
 package com.medibridge.patient;
 
 import com.medibridge.appointment.AppointmentDtos;
-import com.medibridge.assessment.SymptomAssessmentDtos;
 import com.medibridge.report.ReportDtos;
 import jakarta.validation.constraints.NotBlank;
 
@@ -58,7 +57,6 @@ public final class PatientDtos {
     public record PatientDashboardData(
             AppointmentDtos.AppointmentDto upcomingAppointment,
             List<ReportDtos.MedicalReportDto> recentReports,
-            List<SymptomAssessmentDtos.SymptomSessionSummary> recentAssessments,
             long unreadNotificationsCount,
             int profileCompletionPercentage
     ) {}

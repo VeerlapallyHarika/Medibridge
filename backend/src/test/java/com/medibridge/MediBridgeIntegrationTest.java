@@ -386,31 +386,7 @@ class MediBridgeIntegrationTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.appointmentId").value(appointmentId));
 
-        // 7. Symptom Assistant red-flag escalation & non-diagnostic disclaimer
-        Map<String, Object> symptomInput = Map.of(
-                "primarySymptoms", "Tight chest discomfort radiating to left shoulder during brisk walking",
-                "duration", "2 hours",
-                "severity", "SEVERE",
-                "age", 52,
-                "redFlagChecklist", Map.of(
-                        "chestPainOrPressure", true,
-                        "difficultyBreathing", false,
-                        "suddenWeaknessOrNumbness", false,
-                        "severeBleeding", false,
-                        "lossOfConsciousness", false,
-                        "suicidalOrSelfHarmThoughts", false
-                )
-        );
-        mockMvc.perform(post("/api/v1/patient/ai/symptom-assessments")
-                        .header("Authorization", "Bearer " + rotatedToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(symptomInput)))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.emergencyAlertTriggered").value(true))
-                .andExpect(jsonPath("$.urgencyLevel").value("EMERGENCY"))
-                .andExpect(jsonPath("$.disclaimer").isNotEmpty());
-
-        // 8. PDF Report Analyzer parses metrics via Apache PDFBox and persists report
+        // 7. PDF Report Analyzer parses metrics via Apache PDFBox and persists report
         byte[] sampleLabPdf = createSampleLabPdf();
         MockMultipartFile pdfPart = new MockMultipartFile(
                 "file",
@@ -438,7 +414,7 @@ class MediBridgeIntegrationTest {
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalUsersCount").value(4))
-                .andExpect(jsonPath("$.aiSessionsTodayCount").value(2));
+                .andExpect(jsonPath("$.aiSessionsTodayCount").value(1));
 
         mockMvc.perform(patch("/api/v1/hospital-admin/settings")
                         .header("Authorization", "Bearer " + hospAdminToken))
@@ -454,8 +430,7 @@ class MediBridgeIntegrationTest {
         mockMvc.perform(get("/api/v1/patient/dashboard")
                         .header("Authorization", "Bearer " + freshPatientToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.upcomingAppointment.status").value("CONFIRMED"))
-                .andExpect(jsonPath("$.recentAssessments.length()").value(1));
+                .andExpect(jsonPath("$.upcomingAppointment.status").value("CONFIRMED"));
 
         mockMvc.perform(get("/api/v1/doctor/dashboard")
                         .header("Authorization", "Bearer " + doctorToken))
@@ -476,7 +451,7 @@ class MediBridgeIntegrationTest {
         mockMvc.perform(get("/api/v1/admin/ai-activity")
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.totalItems").value(2));
+                .andExpect(jsonPath("$.totalItems").value(1));
     }
 
     private String loginAndGetAccessToken(String email, String password) throws Exception {

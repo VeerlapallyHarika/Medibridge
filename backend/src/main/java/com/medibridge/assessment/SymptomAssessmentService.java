@@ -1,6 +1,5 @@
 package com.medibridge.assessment;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.medibridge.ai.AiGatewayService;
 import com.medibridge.ai.AiProvider;
@@ -14,11 +13,8 @@ import com.medibridge.patient.PatientProfileRepository;
 import com.medibridge.security.ai.AiInputSecurityService;
 import com.medibridge.security.ai.AiOutputValidator;
 import com.medibridge.security.ai.AiSecurityResult;
-import com.medibridge.user.PlatformSettings;
-import com.medibridge.user.PlatformSettingsRepository;
 import com.medibridge.user.User;
 import com.medibridge.user.UserRepository;
-import com.medibridge.user.UserRole;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -31,7 +27,7 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * AI Symptom Assistant service.
+ * Shared symptom assessment service used by the multi-agent Health Assistant.
  *
  * Safety notes (clinical governance):
  * - Emergency screening rules are deterministic server-side logic and MUST be reviewed by qualified
@@ -54,7 +50,6 @@ public class SymptomAssessmentService {
 
     private final SymptomAssessmentRepository assessmentRepository;
     private final PatientProfileRepository patientProfileRepository;
-    private final PlatformSettingsRepository platformSettingsRepository;
     private final UserRepository userRepository;
     private final AuditService auditService;
     private final JsonHelper jsonHelper;
@@ -65,7 +60,6 @@ public class SymptomAssessmentService {
     public SymptomAssessmentService(
             SymptomAssessmentRepository assessmentRepository,
             PatientProfileRepository patientProfileRepository,
-            PlatformSettingsRepository platformSettingsRepository,
             UserRepository userRepository,
             AuditService auditService,
             JsonHelper jsonHelper,
@@ -75,7 +69,6 @@ public class SymptomAssessmentService {
     ) {
         this.assessmentRepository = assessmentRepository;
         this.patientProfileRepository = patientProfileRepository;
-        this.platformSettingsRepository = platformSettingsRepository;
         this.userRepository = userRepository;
         this.auditService = auditService;
         this.jsonHelper = jsonHelper;
@@ -89,14 +82,6 @@ public class SymptomAssessmentService {
             String userId,
             SymptomAssessmentDtos.SymptomAssessmentInput input
     ) {
-        long startNanos = System.nanoTime();
-        boolean enabled = platformSettingsRepository.findById(1)
-                .map(PlatformSettings::isSymptomAssistantEnabled)
-                .orElse(true);
-        if (!enabled) {
-            throw new BadRequestException("The AI Symptom Assistant is currently disabled by platform administrators.");
-        }
-
         User actor = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Authenticated user not found."));
         PatientProfile patient = patientProfileRepository.findByUserId(userId)
@@ -125,9 +110,6 @@ public class SymptomAssessmentService {
             // Safety takes precedence; this is not fabricated LLM output.
             SymptomAssessmentDtos.SymptomAssessmentResult result = buildEmergencyResult(primarySymptoms, duration, severity, screening);
             SymptomAssessment entity = persistAssessment(patient.getId(), primarySymptoms, duration, severity, result);
-            long latencyMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
-            auditService.recordAiActivity(entity.getId(), "SYMPTOM_ASSISTANT", UserRole.PATIENT.name(),
-                    result.urgencyLevel(), true, false, latencyMs, "deterministic-emergency-rules-v1");
             auditService.recordEvent(userId, actor.getEmail(), actor.getRole().name(),
                     "AI_SYMPTOM_EMERGENCY_ESCALATION", "SYMPTOM_ASSESSMENT", entity.getId(),
                     "HIGH", "COMPLETED", "Deterministic emergency screening triggered; LLM not called.");
@@ -155,7 +137,7 @@ public class SymptomAssessmentService {
                             new AiProvider.AiMessage("system", systemPrompt),
                             new AiProvider.AiMessage("user", userPrompt)
                     ),
-                    "SYMPTOM_ASSISTANT"
+                    "MULTI_AGENT_ASSISTANT"
             );
         } catch (ServiceUnavailableException e) {
             auditService.recordEvent(userId, actor.getEmail(), actor.getRole().name(),
@@ -172,61 +154,12 @@ public class SymptomAssessmentService {
 
         // Persist actual assessment (consent was explicitly granted above).
         SymptomAssessment entity = persistAssessment(patient.getId(), primarySymptoms, duration, severity, result);
-        long latencyMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
-        auditService.recordAiActivity(entity.getId(), "SYMPTOM_ASSISTANT", UserRole.PATIENT.name(),
-                result.urgencyLevel(), result.emergencyAlertTriggered(), false, latencyMs,
-                aiResponse.model() != null ? aiResponse.model() : aiGatewayService.configuredModel());
         auditService.recordEvent(userId, actor.getEmail(), actor.getRole().name(),
                 "AI_SYMPTOM_ASSESSMENT_COMPLETED", "SYMPTOM_ASSESSMENT", entity.getId(),
                 "LOW", "COMPLETED", "AI symptom assessment completed with validated structured output.");
 
         return withSessionId(result, entity.getId(), entity.getCreatedAt());
     }
-    @Transactional(readOnly = true)
-    public List<SymptomAssessmentDtos.SymptomSessionSummary> getSessionsForUser(String userId) {
-        PatientProfile patient = patientProfileRepository.findByUserId(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("Patient profile not found."));
-        return assessmentRepository.findByPatientIdOrderByCreatedAtDesc(patient.getId()).stream()
-                .map(SymptomAssessmentService::toSummaryDto)
-                .toList();
-    }
-
-    @Transactional(readOnly = true)
-    public SymptomAssessmentDtos.SymptomAssessmentResult getSessionDetail(String userId, String sessionId) {
-        PatientProfile patient = patientProfileRepository.findByUserId(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("Patient profile not found."));
-        SymptomAssessment entity = assessmentRepository.findByIdAndPatientId(sessionId, patient.getId())
-                .orElseThrow(() -> new ResourceNotFoundException("Symptom assessment session not found."));
-        return toResultDto(entity);
-    }
-
-    public static SymptomAssessmentDtos.SymptomSessionSummary toSummaryDto(SymptomAssessment entity) {
-        return new SymptomAssessmentDtos.SymptomSessionSummary(
-                entity.getId(),
-                entity.getPrimarySymptoms(),
-                entity.getSeverity(),
-                entity.getUrgencyLevel(),
-                entity.getCreatedAt()
-        );
-    }
-
-    private SymptomAssessmentDtos.SymptomAssessmentResult toResultDto(SymptomAssessment entity) {
-        return new SymptomAssessmentDtos.SymptomAssessmentResult(
-                entity.getId(),
-                entity.getCreatedAt(),
-                entity.getUrgencyLevel(),
-                entity.isEmergencyAlertTriggered(),
-                entity.getEmergencyGuidance(),
-                entity.getSummary(),
-                jsonHelper.toList(entity.getExplainableFactorsJson(), new TypeReference<>() {}),
-                jsonHelper.toStringList(entity.getRecommendedSpecialtiesJson()),
-                jsonHelper.toStringList(entity.getRecommendedNextStepsJson()),
-                jsonHelper.toStringList(entity.getQuestionsForDoctorJson()),
-                entity.getUncertaintyNotes(),
-                entity.getDisclaimer()
-        );
-    }
-
     private SymptomAssessment persistAssessment(String patientId, String primarySymptoms, String duration,
                                                 String severity, SymptomAssessmentDtos.SymptomAssessmentResult result) {
         SymptomAssessment entity = new SymptomAssessment();

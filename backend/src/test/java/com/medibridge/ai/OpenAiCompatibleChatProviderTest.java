@@ -111,6 +111,15 @@ class OpenAiCompatibleChatProviderTest {
     }
 
     @Test
+    void providerErrorDiagnosticsPreferSemanticStatusOverNumericCode() throws Exception {
+        JsonNode error = objectMapper.readTree(
+                "{\"error\":{\"code\":400,\"status\":\"INVALID_ARGUMENT\",\"type\":\"invalid_request\"}}");
+
+        assertEquals("INVALID_ARGUMENT", OpenAiCompatibleChatProvider.extractProviderErrorCode(error));
+        assertEquals("invalid_request", OpenAiCompatibleChatProvider.extractProviderErrorType(error));
+    }
+
+    @Test
     void timeoutIsReported() throws Exception {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v1beta/openai/chat/completions", ex -> {

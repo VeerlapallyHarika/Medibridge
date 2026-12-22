@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import java.util.Locale;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -209,7 +210,9 @@ public class GeneralGuidanceAgent implements AssistantAgent {
     private AssistantAgentResult failed(long startNanos, String reason) {
         long latencyMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
         String failureCode = classifyFailureCode(reason);
-        log.warn("GeneralGuidanceAgent failed (failureCode={}, latencyMs={}): {}", failureCode, latencyMs, reason);
+        // Log only a sanitized service reason, never prompts or patient data.
+        log.warn("GeneralGuidanceAgent failed (failureCode={}, latencyMs={}, reason={}).",
+                failureCode, latencyMs, safeReason(reason));
         Map<String, Object> output = new LinkedHashMap<>();
         output.put("aiUnavailable", true);
         output.put("aiUsed", false);
@@ -232,19 +235,38 @@ public class GeneralGuidanceAgent implements AssistantAgent {
         if (reason == null || reason.isBlank()) {
             return "AI_UNAVAILABLE";
         }
-        String lower = reason.toLowerCase();
+
+        String lower = reason.toLowerCase(Locale.ROOT);
+
         if (lower.contains("not configured")) return "AI_NOT_CONFIGURED";
         if (lower.contains("authentication failed")) return "AI_AUTH_FAILED";
         if (lower.contains("not found")) return "AI_MODEL_OR_ENDPOINT_NOT_FOUND";
         if (lower.contains("rate limit")) return "AI_RATE_LIMITED";
-        if (lower.contains("high demand") || lower.contains("overloaded")) return "AI_PROVIDER_OVERLOADED";
-        if (lower.contains("timed out")) return "AI_TIMEOUT";
-        if (lower.contains("invalid response") || lower.contains("incomplete response") || lower.contains("empty response")) {
+        if (lower.contains("high demand") || lower.contains("overloaded")) {
+            return "AI_PROVIDER_OVERLOADED";
+        }
+        if (lower.contains("timed out") || lower.contains("timeout")) {
+            return "AI_TIMEOUT";
+        }
+        if (lower.contains("invalid response")
+                || lower.contains("incomplete response")
+                || lower.contains("empty response")) {
             return "AI_INVALID_RESPONSE";
         }
+
         return "AI_UNAVAILABLE";
     }
 
+    private String safeReason(String reason) {
+        if (reason == null || reason.isBlank()) {
+            return "unspecified";
+        }
+
+        String cleaned = reason.replaceAll("[\\r\\n\\t]", " ").trim();
+        return cleaned.length() > 300
+                ? cleaned.substring(0, 300) + "..."
+                : cleaned;
+    }
     private String stringValue(Object value, String fallback) {
         if (value instanceof String text && !text.isBlank()) {
             return text;

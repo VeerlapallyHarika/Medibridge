@@ -1,8 +1,8 @@
 import { Link } from 'react-router-dom';
 import {
-  Activity,
   ArrowRight,
   Bell,
+  Activity,
   Calendar,
   CalendarPlus,
   FileSearch,
@@ -44,8 +44,7 @@ export function PatientDashboardPage() {
         <div className="flex flex-wrap gap-2.5">
           <Button variant="secondary" size="sm" asChild>
             <Link to="/patient/assistant">
-              <Activity className="h-4 w-4" aria-hidden="true" />
-              Health Assistant
+<Activity className="h-4 w-4" aria-hidden="true" />              Health Assistant
             </Link>
           </Button>
           <Button
@@ -66,12 +65,11 @@ export function PatientDashboardPage() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {[
           {
-            title: 'Health Assistant',
-            desc: 'Ask about symptoms, lab reports, or health',
-            to: '/patient/assistant',
-            icon: Activity,
-          },
-          {
+  title: 'Health Assistant',
+  desc: 'Ask about symptoms, lab reports, or health',
+  to: '/patient/assistant',
+  icon: Activity,
+},          {
             title: 'My Medical Reports',
             desc: 'View saved PDFs & extracted lab values',
             to: '/patient/reports',
@@ -261,44 +259,7 @@ export function PatientDashboardPage() {
               </CardContent>
             </Card>
 
-            {/* Recent AI Assessments */}
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0">
-                <CardTitle className="text-base">Recent AI Assessments</CardTitle>
-                <Button variant="ghost" size="sm" asChild>
-                  <Link to="/patient/assistant">New</Link>
-                </Button>
-              </CardHeader>
-              <CardContent>
-                {data.recentAssessments.length > 0 ? (
-                  <div className="space-y-2.5">
-                    {data.recentAssessments.map((session) => (
-                      <Link
-                        key={session.sessionId}
-                        to="/patient/assistant"
-                        className="block rounded-lg border border-border p-3 hover:bg-muted/40"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <StatusBadge status={session.urgencyLevel} />
-                          <span className="text-[11px] text-muted-foreground">
-                            {formatDate(session.createdAt)}
-                          </span>
-                        </div>
-                        <p className="mt-1.5 line-clamp-2 text-xs font-medium text-navy-900">
-                          {session.primarySymptoms}
-                        </p>
-                      </Link>
-                    ))}
-                  </div>
-                ) : (
-                  <EmptyState
-                    icon={Activity}
-                    title="No symptom assessments yet"
-                    description="Start a guided check to review explainable next steps."
-                  />
-                )}
-              </CardContent>
-            </Card>
+
           </div>
         )}
       </ServiceState>
