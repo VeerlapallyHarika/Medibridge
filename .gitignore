@@ -1,3 +1,4 @@
+
 # Logs
 logs
 *.log
@@ -9,18 +10,25 @@ node_modules
 # Build outputs
 dist
 dist-ssr
+target/
+*.class
+surefire-reports/
 
-# Local env
+# Local environment
 .env
 .env.local
 .env.*.local
+.env.*
+!.env.example
+
+# Generated patient reports - never commit
+backend/data/reports/
+
+# TypeScript build cache
+*.tsbuildinfo
 
 # Editor
 .vscode/*
 !.vscode/extensions.json
 .idea
 .DS_Store
-
-.env
-.env.*
-!.env.example

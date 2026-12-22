@@ -259,6 +259,49 @@ class OpenAiCompatibleChatProviderTest {
         assertEquals("/v1beta/openai/chat/completions", pathRef.get());
     }
 
+    @Test
+    void geminiArrayWrapped503IsMarkedRetryableWithClearCodeAndMessage() throws Exception {
+        server = startServer("/v1beta/openai/chat/completions", 503,
+                "[{\"error\":{\"code\":503,\"message\":\"This model is currently experiencing high demand.\",\"status\":\"UNAVAILABLE\"}}]",
+                ex -> readBody(ex));
+
+        OpenAiCompatibleChatProvider provider = provider(serverUrl("/v1beta/openai/chat/completions"), "gemini-3.5-flash-lite", 512, "low");
+        AiProviderException ex = assertThrows(AiProviderException.class, () -> provider.complete(req("gemini-3.5-flash-lite", 512, "low")));
+
+        assertTrue(ex.isRetryable());
+        assertTrue(ex.isClientSafe());
+        assertFalse(ex.isTimeout());
+        assertEquals("PROVIDER_OVERLOADED", ex.getErrorCode());
+        assertTrue(ex.getMessage().toLowerCase().contains("high demand"));
+    }
+
+    @Test
+    void gemini404ModelNotFoundIsNotRetryable() throws Exception {
+        server = startServer("/v1beta/openai/chat/completions", 404,
+                "[{\"error\":{\"code\":404,\"message\":\"Model not found\",\"status\":\"NOT_FOUND\"}}]",
+                ex -> readBody(ex));
+
+        OpenAiCompatibleChatProvider provider = provider(serverUrl("/v1beta/openai/chat/completions"), "bad-model", 512, "low");
+        AiProviderException ex = assertThrows(AiProviderException.class, () -> provider.complete(req("bad-model", 512, "low")));
+
+        assertFalse(ex.isRetryable());
+        assertEquals("MODEL_OR_ENDPOINT_NOT_FOUND", ex.getErrorCode());
+    }
+
+    @Test
+    void gemini401AuthFailureIsNotRetryable() throws Exception {
+        server = startServer("/v1beta/openai/chat/completions", 401,
+                "[{\"error\":{\"code\":401,\"message\":\"Invalid API key\",\"status\":\"UNAUTHENTICATED\"}}]",
+                ex -> readBody(ex));
+
+        OpenAiCompatibleChatProvider provider = provider(serverUrl("/v1beta/openai/chat/completions"), "gemini-3.5-flash-lite", 512, "low");
+        AiProviderException ex = assertThrows(AiProviderException.class, () -> provider.complete(req("gemini-3.5-flash-lite", 512, "low")));
+
+        assertFalse(ex.isRetryable());
+        assertEquals("AUTH_FAILED", ex.getErrorCode());
+        assertTrue(ex.getMessage().toLowerCase().contains("authentication failed"));
+    }
+
     private AiProvider.AiProviderRequest req(String model, int maxTokens, String effort) {
         return new AiProvider.AiProviderRequest(model,
                 List.of(new AiProvider.AiMessage("system", "s"), new AiProvider.AiMessage("user", "u")),

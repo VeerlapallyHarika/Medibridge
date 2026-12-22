@@ -1,3 +1,0 @@
-# Created at 2026-12-21T11:00:39.054
-Corrupted channel by directly writing to native stream in forked JVM 1. Stream '[40.219s][error][attach] could not open (5) pipe \\.\pipe\javatool1941017624 to send result of operation load'.
-

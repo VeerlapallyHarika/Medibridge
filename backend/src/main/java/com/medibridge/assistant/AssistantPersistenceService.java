@@ -23,9 +23,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Patient-scoped persistence for assistant conversations, messages, and runs.
@@ -333,5 +336,95 @@ public class AssistantPersistenceService {
             turns.add(new AssistantAgentRequest.ConversationTurn(m.getRole(), trimmed));
         }
         return turns;
+    }
+
+    /**
+     * Updates a conversation's title only if it still holds a generic default placeholder title.
+     */
+    @Transactional
+    public void autoTitleIfDefault(String userId, String conversationId, String candidateTitle) {
+        if (candidateTitle == null || candidateTitle.isBlank()) {
+            return;
+        }
+        AssistantConversation conversation = requireConversation(userId, conversationId);
+        String current = conversation.getTitle();
+        if (current == null || current.isBlank()
+                || "Assistant conversation".equalsIgnoreCase(current)
+                || "New assistant conversation".equalsIgnoreCase(current)
+                || "New conversation".equalsIgnoreCase(current)
+                || "New health chat".equalsIgnoreCase(current)) {
+            String cleaned = candidateTitle.replaceAll("\\s+", " ").trim();
+            if (cleaned.length() > 60) {
+                cleaned = cleaned.substring(0, 57).trim() + "...";
+            }
+            conversation.setTitle(truncate(cleaned, MAX_TITLE_CHARS));
+            conversationRepository.save(conversation);
+        }
+    }
+
+    /**
+     * Returns report IDs attached or referenced within this patient-owned conversation,
+     * ordered most-recent first. Never leaks reports from other conversations or patients.
+     */
+    @Transactional(readOnly = true)
+    public List<String> getConversationReportIds(String userId, String conversationId) {
+        requireConversation(userId, conversationId);
+        List<AssistantMessage> messages = messageRepository.findByConversationIdOrderByCreatedAtAsc(conversationId);
+        List<String> ordered = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            String json = messages.get(i).getStructuredOutputJson();
+            if (json == null || json.isBlank()) {
+                continue;
+            }
+            Map<String, Object> map = jsonHelper.toMap(json);
+            if (map == null) {
+                continue;
+            }
+            Object directId = map.get("reportId");
+            if (directId instanceof String id && !id.isBlank() && seen.add(id)) {
+                ordered.add(id);
+            }
+            Object attached = map.get("attachedReport");
+            if (attached instanceof Map<?, ?> attachedMap) {
+                Object attachedId = attachedMap.get("reportId");
+                if (attachedId instanceof String id && !id.isBlank() && seen.add(id)) {
+                    ordered.add(id);
+                }
+            }
+        }
+        return ordered;
+    }
+
+    /**
+     * Returns the selected agent names from the most recent completed/blocked run in this conversation.
+     */
+    @Transactional(readOnly = true)
+    public List<String> getLastSelectedAgents(String userId, String conversationId) {
+        requireConversation(userId, conversationId);
+        List<AssistantRun> runs = runRepository.findByConversationIdOrderByCreatedAtAsc(conversationId);
+        if (runs.isEmpty()) {
+            return List.of();
+        }
+        AssistantRun latest = runs.get(runs.size() - 1);
+        List<String> agents = jsonHelper.toStringList(latest.getSelectedAgentsJson());
+        return agents == null ? List.of() : agents;
+    }
+
+    /**
+     * Returns the last few user message strings in this conversation (most recent first).
+     */
+    @Transactional(readOnly = true)
+    public List<String> getRecentUserMessages(String userId, String conversationId, int limit) {
+        requireConversation(userId, conversationId);
+        List<AssistantMessage> messages = messageRepository.findByConversationIdOrderByCreatedAtAsc(conversationId);
+        List<String> recent = new ArrayList<>();
+        for (int i = messages.size() - 1; i >= 0 && recent.size() < Math.max(1, limit); i--) {
+            AssistantMessage msg = messages.get(i);
+            if (msg.getRole() == AssistantMessageRole.USER && msg.getContent() != null && !msg.getContent().isBlank()) {
+                recent.add(msg.getContent());
+            }
+        }
+        return Collections.unmodifiableList(recent);
     }
 }

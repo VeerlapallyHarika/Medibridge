@@ -103,30 +103,68 @@ public class OpenAiCompatibleChatProvider implements AiProvider {
             int status = response.statusCode();
             String responseBody = response.body() == null ? "" : response.body();
 
-            if (status == 401 || status == 403) {
-                log.warn("AI provider rejected credentials (status={}, model={}, errorType={}).",
-                        status, safe(request.model()), safe(extractProviderErrorType(responseBody)));
-                throw new AiProviderException("AI provider authentication failed.", false, true);
+                        if (status == 401 || status == 403) {
+                String providerCode = extractProviderErrorCode(responseBody);
+                String providerType = extractProviderErrorType(responseBody);
+                log.warn("AI provider rejected credentials (status={}, model={}, errorCode={}, errorType={}).",
+                        status, safe(request.model()), safe(providerCode), safe(providerType));
+                throw new AiProviderException(
+                        "AI provider authentication failed. Check AI_API_KEY configuration.",
+                        false, true, false, "AUTH_FAILED");
+            }
+            if (status == 404) {
+                String providerCode = extractProviderErrorCode(responseBody);
+                String providerType = extractProviderErrorType(responseBody);
+                log.warn("AI provider model or endpoint not found (status={}, model={}, errorCode={}, errorType={}).",
+                        status, safe(request.model()), safe(providerCode), safe(providerType));
+                throw new AiProviderException(
+                        "AI provider endpoint or model was not found. Check AI_BASE_URL and AI_MODEL configuration.",
+                        false, true, false, "MODEL_OR_ENDPOINT_NOT_FOUND");
             }
             if (status == 429) {
-                log.warn("AI provider rate limited (status={}, model={}, errorType={}).",
-                        status, safe(request.model()), safe(extractProviderErrorType(responseBody)));
-                throw new AiProviderException("AI provider rate limit reached. Please try again shortly.", false, true);
+                String providerCode = extractProviderErrorCode(responseBody);
+                String providerType = extractProviderErrorType(responseBody);
+                log.warn("AI provider rate limited (status={}, model={}, errorCode={}, errorType={}).",
+                        status, safe(request.model()), safe(providerCode), safe(providerType));
+                throw new AiProviderException(
+                        "AI provider rate limit reached. Please try again shortly.",
+                        false, true, false, "RATE_LIMITED");
+            }
+            if (status == 503) {
+                String providerCode = extractProviderErrorCode(responseBody);
+                String providerType = extractProviderErrorType(responseBody);
+                log.warn("AI provider temporarily overloaded/unavailable (status={}, model={}, errorCode={}, errorType={}).",
+                        status, safe(request.model()), safe(providerCode), safe(providerType));
+                throw new AiProviderException(
+                        "The AI model is temporarily experiencing high demand. No AI-generated medical guidance was produced. Please try again shortly.",
+                        false, true, true, "PROVIDER_OVERLOADED");
+            }
+            if (status == 500 || status == 502 || status == 504) {
+                String providerCode = extractProviderErrorCode(responseBody);
+                String providerType = extractProviderErrorType(responseBody);
+                log.warn("AI provider transient server error (status={}, model={}, errorCode={}, errorType={}).",
+                        status, safe(request.model()), safe(providerCode), safe(providerType));
+                throw new AiProviderException(
+                        "AI provider request failed temporarily (HTTP " + status + "). No AI-generated medical guidance was produced. Please try again.",
+                        false, true, true, "PROVIDER_UNAVAILABLE");
             }
             if (status < 200 || status >= 300) {
                 String providerCode = extractProviderErrorCode(responseBody);
                 String providerType = extractProviderErrorType(responseBody);
                 log.warn("AI provider non-success response (status={}, model={}, errorCode={}, errorType={}).",
                         status, safe(request.model()), safe(providerCode), safe(providerType));
-                throw new AiProviderException("AI provider request failed. No AI-generated medical guidance was produced.", false, true);
+                throw new AiProviderException(
+                        "AI provider request failed (HTTP " + status + "). No AI-generated medical guidance was produced.",
+                        false, true, false, "PROVIDER_ERROR");
             }
-
             JsonNode root;
             try {
                 root = objectMapper.readTree(responseBody);
             } catch (Exception e) {
                 log.warn("AI provider returned unreadable JSON (status={}, model={}, bodyLength={}).", status, safe(request.model()), responseBody.length());
-                throw new AiProviderException("AI provider returned an invalid response format. No AI-generated medical guidance was produced.", false, true);
+                throw new AiProviderException(
+                        "AI provider returned an invalid response format. No AI-generated medical guidance was produced.",
+                        false, true, false, "INVALID_RESPONSE");
             }
 
             return parseSuccessResponse(root, status, request);
@@ -134,16 +172,24 @@ public class OpenAiCompatibleChatProvider implements AiProvider {
             throw e;
         } catch (java.net.http.HttpTimeoutException e) {
             log.warn("AI provider request timed out (model={}).", safe(request.model()));
-            throw new AiProviderException("AI provider request timed out. No AI-generated medical guidance was produced.", true, true, e);
+            throw new AiProviderException(
+                    "AI provider request timed out. No AI-generated medical guidance was produced.",
+                    true, true, true, "TIMEOUT", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new AiProviderException("AI provider request was interrupted. No AI-generated medical guidance was produced.", true, true, e);
+            throw new AiProviderException(
+                    "AI provider request was interrupted. No AI-generated medical guidance was produced.",
+                    true, true, false, "INTERRUPTED", e);
         } catch (IOException e) {
             log.warn("AI provider communication error (model={}, type={}).", safe(request.model()), e.getClass().getSimpleName());
-            throw new AiProviderException("AI provider is currently unavailable. No AI-generated medical guidance was produced.", false, true, e);
+            throw new AiProviderException(
+                    "AI provider is currently unavailable due to a connection error. No AI-generated medical guidance was produced.",
+                    false, true, true, "NETWORK_ERROR", e);
         } catch (Exception e) {
             log.warn("AI provider response handling error (model={}, type={}).", safe(request.model()), e.getClass().getSimpleName());
-            throw new AiProviderException("AI provider returned an invalid response. No AI-generated medical guidance was produced.", false, true, e);
+            throw new AiProviderException(
+                    "AI provider returned an invalid response. No AI-generated medical guidance was produced.",
+                    false, true, false, "INVALID_RESPONSE", e);
         }
     }
 
@@ -415,18 +461,47 @@ public class OpenAiCompatibleChatProvider implements AiProvider {
     }
 
     private static JsonNode errorNode(JsonNode root) {
-        if (root == null || root.isMissingNode() || !root.isObject()) return null;
-        JsonNode err = root.path("error");
-        if (err.isMissingNode() || err.isNull()) return null;
+        if (root == null || root.isMissingNode() || root.isNull()) {
+            return null;
+        }
+
+        // Gemini may wrap errors in a top-level JSON array.
+        JsonNode candidate = root.isArray() && !root.isEmpty()
+                ? root.get(0)
+                : root;
+
+        if (candidate == null || !candidate.isObject()) {
+            return null;
+        }
+
+        JsonNode err = candidate.path("error");
+
+        if (err.isMissingNode() || err.isNull()) {
+            return null;
+        }
+
         return err;
     }
 
     private static String firstSafeCode(JsonNode node, String... fields) {
-        if (node == null) return null;
-        for (String field : fields) {
-            String value = sanitizeCode(textOrNull(node.path(field)));
-            if (value != null) return value;
+        if (node == null) {
+            return null;
         }
+
+        for (String field : fields) {
+            JsonNode valueNode = node.path(field);
+
+            String value = valueNode.isNumber()
+                    ? String.valueOf(valueNode.asInt())
+                    : textOrNull(valueNode);
+
+            value = sanitizeCode(value);
+
+            if (value != null) {
+                return value;
+            }
+        }
+
         return null;
     }
 

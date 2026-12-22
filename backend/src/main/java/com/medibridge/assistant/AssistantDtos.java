@@ -85,7 +85,29 @@ public final class AssistantDtos {
             @Size(max = 16, message = "Locale must be 16 characters or fewer")
             String locale,
             @Valid
-            SymptomContext symptomContext
+            SymptomContext symptomContext,
+            @Size(max = 64, message = "Report reference id must be 64 characters or fewer")
+            String reportId
+    ) {
+        public SendMessageRequest(
+                String message,
+                Boolean aiConsentGranted,
+                String locale,
+                SymptomContext symptomContext
+        ) {
+            this(message, aiConsentGranted, locale, symptomContext, null);
+        }
+    }
+
+    public record ConversationReportDto(
+            String reportId,
+            String fileName,
+            String reportType,
+            String reportDate,
+            String labOrFacilityName,
+            String analysisStatus,
+            int extractedMetricCount,
+            Instant uploadedAt
     ) {
     }
 

@@ -62,7 +62,7 @@ public class AiGatewayService {
 
         AppProperties.Ai ai = appProperties.getAi();
         AiProvider provider = resolveProvider();
-        int maxAttempts = Math.max(1, Math.min(ai.getMaxRetries() + 1, 3));
+        int maxAttempts = Math.max(1, Math.min(ai.getMaxRetries() + 1, 4));
         // Cap to a sane upper bound while allowing configured budgets (Gemini thinking models may consume tokens for thoughts).
         int maxOutputTokens = Math.max(256, Math.min(ai.getMaxOutputTokens(), 8192));
         String reasoningEffort = ai.getReasoningEffort() == null ? "" : ai.getReasoningEffort().trim().toLowerCase();
@@ -82,21 +82,25 @@ public class AiGatewayService {
                 return provider.complete(request);
             } catch (AiProviderException e) {
                 last = e;
-                boolean retryable = e.isTimeout() || (!e.isClientSafe() && attempt < maxAttempts);
-                // Only retry timeouts/transient communication issues; never retry auth/bad-request.
-                if (!e.isTimeout()) {
-                    retryable = false;
-                }
+                // Retry only transient failures (timeouts, network errors, HTTP 500/502/503/504 high-demand spikes).
+                // Never retry auth (401/403), model-not-found (404), rate-limit (429), or invalid-response errors.
+                boolean retryable = e.isRetryable() || e.isTimeout();
                 if (retryable && attempt < maxAttempts) {
-                    log.info("Retrying AI request after transient failure (attempt {}/{}). feature={}", attempt, maxAttempts, featureName);
+                    long backoffMs = Math.min(2000L, 400L * attempt * attempt);
+                    log.info("Retrying AI request after transient failure (attempt {}/{}, backoffMs={}, feature={}, model={}, errorCode={}).",
+                            attempt, maxAttempts, backoffMs, featureName, ai.getModel().trim(),
+                            e.getErrorCode() == null ? "transient" : e.getErrorCode());
                     try {
-                        Thread.sleep(250L * attempt);
+                        Thread.sleep(backoffMs);
                     } catch (InterruptedException ie) {
                         Thread.currentThread().interrupt();
                         break;
                     }
                     continue;
                 }
+                log.warn("AI request failed (attempt {}/{}, feature={}, model={}, errorCode={}, retryable={}).",
+                        attempt, maxAttempts, featureName, ai.getModel().trim(),
+                        e.getErrorCode() == null ? "unknown" : e.getErrorCode(), retryable);
                 break;
             }
         }

@@ -7,6 +7,8 @@ import com.medibridge.assessment.SymptomAssessmentDtos;
 import com.medibridge.assessment.SymptomAssessmentService;
 import com.medibridge.exception.BadRequestException;
 import com.medibridge.exception.ServiceUnavailableException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -25,6 +27,8 @@ import java.util.Set;
  */
 @Component
 public class SymptomAnalysisAgent implements AssistantAgent {
+
+    private static final Logger log = LoggerFactory.getLogger(SymptomAnalysisAgent.class);
 
     private final SymptomAssessmentAdapter adapter;
     private final SymptomAssessmentService symptomAssessmentService;
@@ -125,9 +129,11 @@ public class SymptomAnalysisAgent implements AssistantAgent {
             );
         } catch (ServiceUnavailableException | BadRequestException ex) {
             long latencyMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
+            log.warn("SymptomAnalysisAgent failed (type={}, latencyMs={}): {}", ex.getClass().getSimpleName(), latencyMs, ex.getMessage());
             Map<String, Object> output = new LinkedHashMap<>();
             output.put("aiUnavailable", true);
             output.put("aiUsed", false);
+            output.put("failureCode", ex instanceof BadRequestException ? "AI_REQUEST_REJECTED" : "AI_UNAVAILABLE");
             output.put("reason", ex.getMessage());
             return new AssistantAgentResult(
                     type(),

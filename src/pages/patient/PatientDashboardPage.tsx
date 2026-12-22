@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import {
   ArrowRight,
   Bell,
-  Bot,
+  Activity,
   Calendar,
   CalendarPlus,
   FileSearch,
@@ -44,8 +44,7 @@ export function PatientDashboardPage() {
         <div className="flex flex-wrap gap-2.5">
           <Button variant="secondary" size="sm" asChild>
             <Link to="/patient/assistant">
-              <Bot className="h-4 w-4" aria-hidden="true" />
-              Health Assistant
+<Activity className="h-4 w-4" aria-hidden="true" />              Health Assistant
             </Link>
           </Button>
           <Button
@@ -66,15 +65,14 @@ export function PatientDashboardPage() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {[
           {
-            title: 'Health Assistant',
-            desc: 'Symptom context, guidance & red-flag checks',
-            to: '/patient/assistant',
-            icon: Bot,
-          },
-          {
-            title: 'Analyze Lab PDF',
-            desc: 'Extract metrics & plain-language notes',
-            to: '/patient/report-analyzer',
+  title: 'Health Assistant',
+  desc: 'Ask about symptoms, lab reports, or health',
+  to: '/patient/assistant',
+  icon: Activity,
+},          {
+            title: 'My Medical Reports',
+            desc: 'View saved PDFs & extracted lab values',
+            to: '/patient/reports',
             icon: FileSearch,
           },
           {
@@ -253,13 +251,15 @@ export function PatientDashboardPage() {
                     description="Upload a lab or diagnostic PDF to extract structured values and explanations."
                     action={
                       <Button variant="outline" size="sm" asChild>
-                        <Link to="/patient/report-analyzer">Analyze a Report</Link>
+                        <Link to="/patient/assistant">Ask Health Assistant</Link>
                       </Button>
                     }
                   />
                 )}
               </CardContent>
             </Card>
+
+
           </div>
         )}
       </ServiceState>

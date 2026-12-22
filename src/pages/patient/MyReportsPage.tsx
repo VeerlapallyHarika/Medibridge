@@ -8,7 +8,7 @@ import { PageHeader } from '@/components/common/PageHeader';
 import { ServiceState } from '@/components/common/ServiceState';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
-import { downloadReportSummary } from './ReportAnalyzerPage';
+import { downloadReportSummary } from '@/lib/reportUtils';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import {
@@ -63,9 +63,9 @@ export function MyReportsPage() {
         description="Review uploaded laboratory PDFs, extracted values, and downloadable analysis summaries."
         actions={
           <Button variant="secondary" size="sm" asChild>
-            <Link to="/patient/report-analyzer">
+            <Link to="/patient/assistant">
               <FileSearch className="h-4 w-4" aria-hidden="true" />
-              Analyze New Report
+              Ask Health Assistant
             </Link>
           </Button>
         }
@@ -102,10 +102,10 @@ export function MyReportsPage() {
         isEmpty={reports.length === 0}
         emptyIcon={FolderHeart}
         emptyTitle="No medical reports found"
-        emptyDescription="Upload a laboratory or diagnostic PDF in the Medical Report Analyzer to keep your records organized."
+        emptyDescription="Attach a laboratory or diagnostic PDF in the Health Assistant to analyze and organize your records."
         emptyAction={
           <Button variant="secondary" size="sm" asChild>
-            <Link to="/patient/report-analyzer">Upload PDF Report</Link>
+            <Link to="/patient/assistant">Open Health Assistant</Link>
           </Button>
         }
         onRetry={() => void refetch()}
