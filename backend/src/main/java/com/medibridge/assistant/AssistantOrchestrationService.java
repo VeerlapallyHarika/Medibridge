@@ -1,5 +1,8 @@
 package com.medibridge.assistant;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.medibridge.ai.AiGatewayService;
+import com.medibridge.ai.AiProvider;
 import com.medibridge.assistant.agent.AssistantAgent;
 import com.medibridge.assistant.agent.AssistantAgentRegistry;
 import com.medibridge.assistant.agent.AssistantAgentRequest;
@@ -18,17 +21,30 @@ import com.medibridge.assessment.EmergencyScreeningRules;
 import com.medibridge.config.JsonHelper;
 import com.medibridge.exception.BadRequestException;
 import com.medibridge.exception.ServiceUnavailableException;
+import com.medibridge.report.MedicalReport;
+import com.medibridge.report.MedicalReportRepository;
+import com.medibridge.report.ReportDtos;
+import com.medibridge.report.ReportService;
+import com.medibridge.security.ai.AiInputSecurityService;
+import com.medibridge.security.ai.AiOutputValidator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Phase 1 orchestration for the multi-agent assistant.
@@ -55,10 +71,21 @@ public class AssistantOrchestrationService {
             "Local emergency screening runs before any AI processing and does not require AI consent. "
                     + "It cannot rule out an emergency.";
 
+    private static final ExecutorService AGENT_EXECUTOR = Executors.newCachedThreadPool(runnable -> {
+        Thread thread = new Thread(runnable, "assistant-agent-worker");
+        thread.setDaemon(true);
+        return thread;
+    });
+
     private final AssistantFeatureGate featureGate;
     private final AssistantRoutingPolicy routingPolicy;
     private final AssistantAgentRegistry agentRegistry;
     private final AssistantPersistenceService persistenceService;
+    private final ReportService reportService;
+    private final MedicalReportRepository reportRepository;
+    private final AiGatewayService aiGatewayService;
+    private final AiInputSecurityService aiInputSecurityService;
+    private final AiOutputValidator aiOutputValidator;
     private final AuditService auditService;
     private final JsonHelper jsonHelper;
 
@@ -67,6 +94,11 @@ public class AssistantOrchestrationService {
             AssistantRoutingPolicy routingPolicy,
             AssistantAgentRegistry agentRegistry,
             AssistantPersistenceService persistenceService,
+            ReportService reportService,
+            MedicalReportRepository reportRepository,
+            AiGatewayService aiGatewayService,
+            AiInputSecurityService aiInputSecurityService,
+            AiOutputValidator aiOutputValidator,
             AuditService auditService,
             JsonHelper jsonHelper
     ) {
@@ -74,6 +106,11 @@ public class AssistantOrchestrationService {
         this.routingPolicy = routingPolicy;
         this.agentRegistry = agentRegistry;
         this.persistenceService = persistenceService;
+        this.reportService = reportService;
+        this.reportRepository = reportRepository;
+        this.aiGatewayService = aiGatewayService;
+        this.aiInputSecurityService = aiInputSecurityService;
+        this.aiOutputValidator = aiOutputValidator;
         this.auditService = auditService;
         this.jsonHelper = jsonHelper;
     }
@@ -130,6 +167,82 @@ public class AssistantOrchestrationService {
                 .toList();
     }
 
+    public List<AssistantDtos.ConversationReportDto> listConversationReports(String userId, String conversationId) {
+        featureGate.assertEnabled();
+        AssistantConversation conversation = persistenceService.getConversation(userId, conversationId);
+        List<String> reportIds = persistenceService.getConversationReportIds(userId, conversationId);
+        List<AssistantDtos.ConversationReportDto> result = new ArrayList<>();
+        for (String reportId : reportIds) {
+            reportRepository.findByIdAndPatientId(reportId, conversation.getPatientId())
+                    .ifPresent(report -> {
+                        ReportDtos.MedicalReportDto dto = reportService.toDto(report);
+                        result.add(new AssistantDtos.ConversationReportDto(
+                                dto.id(),
+                                dto.fileName(),
+                                dto.reportType(),
+                                dto.reportDate() == null ? null : dto.reportDate().toString(),
+                                dto.labOrFacilityName(),
+                                dto.analysisStatus(),
+                                dto.extractedMetrics() == null ? 0 : dto.extractedMetrics().size(),
+                                dto.uploadedAt()
+                        ));
+                    });
+        }
+        return result;
+    }
+
+    public AssistantDtos.AssistantResponse uploadReportAndMessage(
+            String userId,
+            String actorEmail,
+            String actorRole,
+            String conversationId,
+            MultipartFile file,
+            String reportType,
+            String message,
+            boolean aiConsentGranted,
+            String locale
+    ) {
+        featureGate.assertEnabled();
+        AssistantConversation conversation = persistenceService.getConversation(userId, conversationId);
+        // Validate and parse via the existing ReportService (single source of truth for PDF extraction).
+        ReportDtos.MedicalReportDto uploaded = reportService.uploadAndAnalyze(userId, file, reportType, aiConsentGranted);
+
+        String trimmedMessage = (message == null || message.isBlank())
+                ? "Please review my uploaded medical report (" + uploaded.fileName() + ")."
+                : message.trim();
+
+        Map<String, Object> attachedReportMeta = new LinkedHashMap<>();
+        attachedReportMeta.put("reportId", uploaded.id());
+        attachedReportMeta.put("fileName", uploaded.fileName());
+        attachedReportMeta.put("reportType", uploaded.reportType());
+        attachedReportMeta.put("reportDate", uploaded.reportDate() == null ? null : uploaded.reportDate().toString());
+        attachedReportMeta.put("labOrFacilityName", uploaded.labOrFacilityName());
+        attachedReportMeta.put("analysisStatus", uploaded.analysisStatus());
+        attachedReportMeta.put("extractedMetricCount", uploaded.extractedMetrics() == null ? 0 : uploaded.extractedMetrics().size());
+        attachedReportMeta.put("uploadedAt", uploaded.uploadedAt() == null ? null : uploaded.uploadedAt().toString());
+
+        Map<String, Object> userMessageStructured = new LinkedHashMap<>();
+        userMessageStructured.put("reportId", uploaded.id());
+        userMessageStructured.put("attachedReport", attachedReportMeta);
+
+        AssistantDtos.SendMessageRequest request = new AssistantDtos.SendMessageRequest(
+                trimmedMessage,
+                aiConsentGranted,
+                locale,
+                null,
+                uploaded.id()
+        );
+        return executeOrchestration(
+                userId,
+                actorEmail,
+                actorRole,
+                conversation,
+                trimmedMessage,
+                request,
+                userMessageStructured
+        );
+    }
+
     public AssistantDtos.AssistantResponse sendMessage(
             String userId,
             String actorEmail,
@@ -148,12 +261,44 @@ public class AssistantOrchestrationService {
         }
 
         AssistantConversation conversation = persistenceService.getConversation(userId, conversationId);
-        boolean aiConsentGranted = Boolean.TRUE.equals(request.aiConsentGranted());
-        EmergencyScreeningRules.ScreeningResult screening = screen(rawMessage, request.symptomContext());
-        AssistantRoutingDecision decision = routingPolicy.decide(rawMessage, request.symptomContext(), screening.emergencyTriggered());
+        Map<String, Object> userMeta = null;
+        if (request.reportId() != null && !request.reportId().isBlank()) {
+            userMeta = new LinkedHashMap<>();
+            userMeta.put("reportId", request.reportId().trim());
+        }
+        return executeOrchestration(userId, actorEmail, actorRole, conversation, rawMessage, request, userMeta);
+    }
 
+    private AssistantDtos.AssistantResponse executeOrchestration(
+            String userId,
+            String actorEmail,
+            String actorRole,
+            AssistantConversation conversation,
+            String rawMessage,
+            AssistantDtos.SendMessageRequest request,
+            Map<String, Object> userMessageStructured
+    ) {
+        String conversationId = conversation.getId();
+        boolean aiConsentGranted = Boolean.TRUE.equals(request.aiConsentGranted());
+
+        // Gather conversation-scoped context BEFORE persisting the new message.
+        List<String> conversationReportIds = persistenceService.getConversationReportIds(userId, conversationId);
+        List<String> lastSelectedAgents = persistenceService.getLastSelectedAgents(userId, conversationId);
+        List<String> recentUserMessages = persistenceService.getRecentUserMessages(userId, conversationId, 4);
+        AssistantRoutingPolicy.ConversationContext conversationContext = new AssistantRoutingPolicy.ConversationContext(
+                request.reportId(),
+                conversationReportIds,
+                lastSelectedAgents,
+                recentUserMessages
+        );
+
+        EmergencyScreeningRules.ScreeningResult screening = screen(rawMessage, request.symptomContext());
+        AssistantRoutingDecision decision = routingPolicy.decide(
+                rawMessage, request.symptomContext(), screening.emergencyTriggered(), conversationContext);
+
+        persistenceService.autoTitleIfDefault(userId, conversationId, rawMessage);
         AssistantMessage userMessage = persistenceService.appendMessage(
-                userId, conversationId, AssistantMessageRole.USER, rawMessage, null);
+                userId, conversationId, AssistantMessageRole.USER, rawMessage, null, userMessageStructured);
         AssistantRun run = persistenceService.startRun(
                 userId,
                 conversationId,
@@ -167,42 +312,56 @@ public class AssistantOrchestrationService {
         List<AssistantAgentResult> results = new ArrayList<>();
         ResponsePlan plan;
         try {
-            AssistantAgentRequest agentRequest = buildAgentRequest(
+            AssistantAgentRequest baseAgentRequest = buildAgentRequest(
                     userId, actorEmail, actorRole, conversation, run, rawMessage, request, decision,
-                    aiConsentGranted, screening.emergencyTriggered());
+                    aiConsentGranted, screening.emergencyTriggered(), conversationReportIds);
 
-            for (AssistantAgentType type : decision.selectedAgents()) {
-                AssistantAgent agent = agentRegistry.find(type).orElse(null);
-                if (agent == null) {
-                    continue;
-                }
-                // Provide prior results to explainability agent without changing the agent contract.
-                AssistantAgentRequest requestForAgent = agentRequest;
-                if (type == AssistantAgentType.EXPLAINABILITY) {
-                    Map<String, Object> ctx = new LinkedHashMap<>(agentRequest.patientContext());
-                    ctx.put("priorAgentResults", List.copyOf(results));
-                    requestForAgent = new AssistantAgentRequest(
-                            agentRequest.runId(),
-                            agentRequest.conversationId(),
-                            agentRequest.patientId(),
-                            agentRequest.userMessage(),
-                            agentRequest.locale(),
-                            agentRequest.requestedCapabilities(),
-                            agentRequest.aiConsentGranted(),
-                            agentRequest.longTermMemoryAllowed(),
-                            agentRequest.recentTurns(),
-                            ctx,
-                            agentRequest.requestedAt()
-                    );
-                }
-                AssistantAgentResult result = agent.execute(requestForAgent);
-                results.add(result);
-                if (type == AssistantAgentType.SAFETY && screening.emergencyTriggered()) {
-                    break;
+            List<AssistantAgentType> selectedAgents = decision.selectedAgents();
+            boolean runSymptomAndReportInParallel = selectedAgents.contains(AssistantAgentType.SYMPTOM_ANALYSIS)
+                    && selectedAgents.contains(AssistantAgentType.REPORT_ANALYSIS)
+                    && !screening.emergencyTriggered();
+
+            // Always run SAFETY first.
+            if (selectedAgents.contains(AssistantAgentType.SAFETY)) {
+                AssistantAgent safetyAgent = agentRegistry.find(AssistantAgentType.SAFETY).orElse(null);
+                if (safetyAgent != null) {
+                    results.add(safetyAgent.execute(baseAgentRequest));
                 }
             }
 
-            plan = planResponse(rawMessage, screening, decision, results, aiConsentGranted);
+            if (!screening.emergencyTriggered()) {
+                if (runSymptomAndReportInParallel) {
+                    results.addAll(executeSymptomAndReportConcurrently(baseAgentRequest));
+                } else {
+                    for (AssistantAgentType type : selectedAgents) {
+                        if (type == AssistantAgentType.SYMPTOM_ANALYSIS || type == AssistantAgentType.REPORT_ANALYSIS) {
+                            AssistantAgent agent = agentRegistry.find(type).orElse(null);
+                            if (agent != null) {
+                                results.add(agent.execute(baseAgentRequest));
+                            }
+                        }
+                    }
+                }
+
+                // Run remaining additive / dependent agents sequentially with prior findings available.
+                for (AssistantAgentType type : selectedAgents) {
+                    if (type == AssistantAgentType.SAFETY
+                            || type == AssistantAgentType.SYMPTOM_ANALYSIS
+                            || type == AssistantAgentType.REPORT_ANALYSIS) {
+                        continue;
+                    }
+                    AssistantAgent agent = agentRegistry.find(type).orElse(null);
+                    if (agent == null) {
+                        continue;
+                    }
+                    AssistantAgentRequest requestForAgent = enrichAgentRequestWithPriorResults(baseAgentRequest, results, type);
+                    results.add(agent.execute(requestForAgent));
+                }
+            }
+
+            plan = planResponse(
+                    userId, actorEmail, actorRole, rawMessage, screening, decision, conversationContext,
+                    results, aiConsentGranted);
             AssistantMessage assistantMessage = persistenceService.appendMessage(
                     userId,
                     conversationId,
@@ -214,12 +373,16 @@ public class AssistantOrchestrationService {
             persistenceService.attachResponseMessage(userId, run.getId(), assistantMessage.getId());
             persistenceService.recordAgentResults(userId, run.getId(), results);
 
-            boolean llmUsed = results.stream().anyMatch(result -> result.model() != null);
-            String model = results.stream()
-                    .map(AssistantAgentResult::model)
-                    .filter(value -> value != null && !value.isBlank())
-                    .findFirst()
-                    .orElse(null);
+            boolean llmUsed = plan.llmUsedOverride() != null
+                    ? plan.llmUsedOverride()
+                    : results.stream().anyMatch(result -> result.model() != null);
+            String model = plan.modelOverride() != null
+                    ? plan.modelOverride()
+                    : results.stream()
+                            .map(AssistantAgentResult::model)
+                            .filter(value -> value != null && !value.isBlank())
+                            .findFirst()
+                            .orElse(null);
             AssistantRun completed = persistenceService.completeRun(
                     userId, run.getId(), plan.runStatus(), plan.errorCode(), llmUsed, model);
 
@@ -256,6 +419,94 @@ public class AssistantOrchestrationService {
         }
     }
 
+    private List<AssistantAgentResult> executeSymptomAndReportConcurrently(AssistantAgentRequest agentRequest) {
+        AssistantAgent symptomAgent = agentRegistry.find(AssistantAgentType.SYMPTOM_ANALYSIS).orElse(null);
+        AssistantAgent reportAgent = agentRegistry.find(AssistantAgentType.REPORT_ANALYSIS).orElse(null);
+        if (symptomAgent == null && reportAgent == null) {
+            return List.of();
+        }
+        SecurityContext callerSecurityContext = SecurityContextHolder.getContext();
+
+        CompletableFuture<AssistantAgentResult> symptomFuture = symptomAgent == null
+                ? CompletableFuture.completedFuture(null)
+                : CompletableFuture.supplyAsync(() -> {
+                    SecurityContext previous = SecurityContextHolder.getContext();
+                    try {
+                        SecurityContextHolder.setContext(callerSecurityContext);
+                        return symptomAgent.execute(agentRequest);
+                    } finally {
+                        SecurityContextHolder.setContext(previous);
+                    }
+                }, AGENT_EXECUTOR);
+
+        CompletableFuture<AssistantAgentResult> reportFuture = reportAgent == null
+                ? CompletableFuture.completedFuture(null)
+                : CompletableFuture.supplyAsync(() -> {
+                    SecurityContext previous = SecurityContextHolder.getContext();
+                    try {
+                        SecurityContextHolder.setContext(callerSecurityContext);
+                        return reportAgent.execute(agentRequest);
+                    } finally {
+                        SecurityContextHolder.setContext(previous);
+                    }
+                }, AGENT_EXECUTOR);
+
+        List<AssistantAgentResult> ordered = new ArrayList<>();
+        AssistantAgentResult symptomResult = symptomFuture.join();
+        AssistantAgentResult reportResult = reportFuture.join();
+        if (symptomResult != null) {
+            ordered.add(symptomResult);
+        }
+        if (reportResult != null) {
+            ordered.add(reportResult);
+        }
+        return ordered;
+    }
+
+    private AssistantAgentRequest enrichAgentRequestWithPriorResults(
+            AssistantAgentRequest baseRequest,
+            List<AssistantAgentResult> priorResults,
+            AssistantAgentType nextType
+    ) {
+        if (nextType != AssistantAgentType.EXPLAINABILITY && nextType != AssistantAgentType.KNOWLEDGE_RETRIEVAL) {
+            return baseRequest;
+        }
+        Map<String, Object> ctx = new LinkedHashMap<>(baseRequest.patientContext());
+        if (nextType == AssistantAgentType.EXPLAINABILITY) {
+            ctx.put("priorAgentResults", List.copyOf(priorResults));
+        }
+        if (nextType == AssistantAgentType.KNOWLEDGE_RETRIEVAL) {
+            AssistantAgentResult reportResult = firstResult(priorResults, AssistantAgentType.REPORT_ANALYSIS);
+            if (reportResult != null && Boolean.TRUE.equals(reportResult.structuredOutput().get("reportFound"))) {
+                StringBuilder reportText = new StringBuilder();
+                Object reportType = reportResult.structuredOutput().get("reportType");
+                if (reportType != null) reportText.append(reportType).append(" ");
+                Object metrics = reportResult.structuredOutput().get("extractedMetrics");
+                if (metrics instanceof List<?> list) {
+                    for (Object item : list) {
+                        if (item instanceof Map<?, ?> map && map.get("parameterName") != null) {
+                            reportText.append(map.get("parameterName")).append(" ");
+                        }
+                    }
+                }
+                ctx.put("reportContext", reportText.toString());
+            }
+        }
+        return new AssistantAgentRequest(
+                baseRequest.runId(),
+                baseRequest.conversationId(),
+                baseRequest.patientId(),
+                baseRequest.userMessage(),
+                baseRequest.locale(),
+                baseRequest.requestedCapabilities(),
+                baseRequest.aiConsentGranted(),
+                baseRequest.longTermMemoryAllowed(),
+                baseRequest.recentTurns(),
+                ctx,
+                baseRequest.requestedAt()
+        );
+    }
+
     private AssistantAgentRequest buildAgentRequest(
             String userId,
             String actorEmail,
@@ -266,7 +517,8 @@ public class AssistantOrchestrationService {
             AssistantDtos.SendMessageRequest request,
             AssistantRoutingDecision decision,
             boolean aiConsentGranted,
-            boolean emergencyTriggered
+            boolean emergencyTriggered,
+            List<String> conversationReportIds
     ) {
         Map<String, Object> patientContext = new LinkedHashMap<>();
         // Only minimum necessary context is sent to agents/LLM. Never include raw profile identifiers beyond IDs.
@@ -276,6 +528,12 @@ public class AssistantOrchestrationService {
         patientContext.put("actorRole", actorRole);
         patientContext.put("emergencyTriggered", emergencyTriggered);
         patientContext.put("conversationPatientId", conversation.getPatientId());
+        if (request.reportId() != null && !request.reportId().isBlank()) {
+            patientContext.put("reportId", request.reportId().trim());
+        }
+        if (conversationReportIds != null && !conversationReportIds.isEmpty()) {
+            patientContext.put("conversationReportIds", List.copyOf(conversationReportIds));
+        }
         Set<AssistantCapability> capabilities = capabilitiesFor(decision.selectedAgents());
 
         // Limited recent-turn context for continuity (scoped to this patient's conversation).
@@ -361,9 +619,13 @@ public class AssistantOrchestrationService {
     }
 
     private ResponsePlan planResponse(
+            String userId,
+            String actorEmail,
+            String actorRole,
             String rawMessage,
             EmergencyScreeningRules.ScreeningResult screening,
             AssistantRoutingDecision decision,
+            AssistantRoutingPolicy.ConversationContext conversationContext,
             List<AssistantAgentResult> results,
             boolean aiConsentGranted
     ) {
@@ -423,6 +685,14 @@ public class AssistantOrchestrationService {
                     emergencyGuidance(screening),
                     EMERGENCY_DISCLAIMER,
                     screening.triggers()
+            );
+        }
+
+        if (symptom != null && report != null) {
+            return planCombinedResponse(
+                    userId, actorEmail, actorRole, rawMessage,
+                    symptom, report, knowledge, explainability, safety,
+                    retentionDays, aiConsentGranted
             );
         }
 
@@ -533,7 +803,35 @@ public class AssistantOrchestrationService {
                 output.put("keyPoints", keyPoints);
                 output.put("limitations", limitations);
                 output.put("nextSteps", nextSteps);
+
+                Boolean llmUsedOverride = null;
+                String modelOverride = null;
                 String content = report.summary() + " " + stringValue(output.get("disclaimer"), CLINICAL_DISCLAIMER);
+
+                // When the user explicitly consents and asks a specific question about an extracted report/value,
+                // generate a cautious, strictly grounded AI explanation while preserving original values verbatim.
+                if (found && aiConsentGranted && aiGatewayService.isConfigured() && shouldEnrichReportQuestion(rawMessage, output)) {
+                    AiSynthesisResult ai = synthesizeGroundedReportResponse(
+                            userId, actorEmail, actorRole, rawMessage, null, output);
+                    if (ai != null) {
+                        output.put("summary", ai.summary());
+                        output.put("aiInterpretation", ai.summary());
+                        output.put("aiUsed", true);
+                        if (!ai.nextSteps().isEmpty()) {
+                            nextSteps = ai.nextSteps();
+                            output.put("nextSteps", nextSteps);
+                        }
+                        if (!ai.questionsForDoctor().isEmpty()) {
+                            questions = ai.questionsForDoctor();
+                            output.put("recommendedQuestionsForDoctor", questions);
+                            output.put("questionsForDoctor", questions);
+                        }
+                        content = ai.summary() + " " + stringValue(output.get("disclaimer"), CLINICAL_DISCLAIMER);
+                        llmUsedOverride = true;
+                        modelOverride = ai.model();
+                    }
+                }
+
                 return new ResponsePlan(
                         found ? "REPORT_ANALYSIS" : "CLARIFICATION",
                         "ROUTINE_CARE",
@@ -548,7 +846,9 @@ public class AssistantOrchestrationService {
                         List.of(),
                         null,
                         stringValue(output.get("disclaimer"), CLINICAL_DISCLAIMER),
-                        safety == null ? List.of() : safety.safetyFlags()
+                        safety == null ? List.of() : safety.safetyFlags(),
+                        llmUsedOverride,
+                        modelOverride
                 );
             }
             return fallbackPlan(report, results, retentionDays, aiConsentGranted);
@@ -627,7 +927,10 @@ public class AssistantOrchestrationService {
             return fallbackPlan(general, results, retentionDays, aiConsentGranted);
         }
 
-        AssistantRoutingPolicy.IntentSignals intents = routingPolicy.detectIntents(rawMessage, null);
+        AssistantRoutingPolicy.IntentSignals intents = routingPolicy.detectIntents(rawMessage, null, conversationContext);
+        if (intents.greetingIntent()) {
+            return planGreetingResponse(rawMessage, retentionDays, aiConsentGranted, safety);
+        }
         boolean capabilityDisabledByConfig = (intents.symptomIntent() && !featureGate.isAgentEnabled(AssistantAgentType.SYMPTOM_ANALYSIS))
                 || (intents.reportIntent() && !featureGate.isAgentEnabled(AssistantAgentType.REPORT_ANALYSIS))
                 || (intents.educationIntent() && !intents.reportIntent() && !featureGate.isAgentEnabled(AssistantAgentType.GENERAL_GUIDANCE));
@@ -682,7 +985,11 @@ public class AssistantOrchestrationService {
             boolean aiConsentGranted
     ) {
         Map<String, Object> output = new LinkedHashMap<>(failedAgent.structuredOutput());
+        String failureCode = stringValue(output.get("failureCode"), "AI_UNAVAILABLE");
+        log.warn("Returning AI_UNAVAILABLE fallback (agent={}, failureCode={}, consentGranted={}).",
+                failedAgent.agentType(), failureCode, aiConsentGranted);
         output.put("responseType", "AI_UNAVAILABLE");
+        output.put("failureCode", failureCode);
         output.put("urgencyLevel", "ROUTINE_CARE");
         output.put("emergencyAlertTriggered", false);
         output.put("aiUsed", false);
@@ -698,7 +1005,7 @@ public class AssistantOrchestrationService {
                 content,
                 output,
                 AssistantRunStatus.PARTIAL,
-                "AI_UNAVAILABLE",
+                failureCode,
                 List.of("Try again later, or seek care from a licensed clinician if your concern is urgent."),
                 combinedLimitations(failedAgent, NO_EMERGENCY_DISCLOSURE),
                 List.of(),
@@ -910,6 +1217,348 @@ public class AssistantOrchestrationService {
         return stringValue(value, fallback);
     }
 
+    private ResponsePlan planGreetingResponse(
+            String rawMessage,
+            int retentionDays,
+            boolean aiConsentGranted,
+            AssistantAgentResult safety
+    ) {
+        String lower = rawMessage == null ? "" : rawMessage.toLowerCase(Locale.ROOT);
+        String summary;
+        if (lower.contains("thank")) {
+            summary = "You're welcome! I'm here whenever you want to describe symptoms, review a medical report PDF, or ask a general health question.";
+        } else if (lower.contains("bye") || lower.contains("see you")) {
+            summary = "Take care! Remember to reach out to a licensed clinician if you have ongoing concerns, or local emergency services for urgent symptoms.";
+        } else {
+            summary = "Hello! I'm your MediBridge Health Assistant. You can describe how you're feeling, ask general health questions, or attach a medical report PDF right here — I'll automatically coordinate the right analysis for you.";
+        }
+        List<String> nextSteps = List.of(
+                "Describe any symptoms you're experiencing (e.g., headache, fever, fatigue).",
+                "Attach a medical lab report PDF using the paperclip button to review extracted values.",
+                "Ask a general health question about prevention, nutrition, or conditions."
+        );
+        Map<String, Object> output = new LinkedHashMap<>();
+        output.put("responseType", "GREETING");
+        output.put("urgencyLevel", "ROUTINE_CARE");
+        output.put("emergencyAlertTriggered", false);
+        output.put("aiUsed", false);
+        output.put("summary", summary);
+        output.put("keyPoints", List.of());
+        output.put("nextSteps", nextSteps);
+        output.put("limitations", List.of(NO_EMERGENCY_DISCLOSURE));
+        output.put("disclaimer", CLINICAL_DISCLAIMER);
+        output.put("retentionDays", retentionDays);
+        output.put("retentionNote", retentionNote(retentionDays));
+        output.put("localScreening", screeningDisclosure(aiConsentGranted));
+        return new ResponsePlan(
+                "GREETING",
+                "ROUTINE_CARE",
+                false,
+                summary,
+                output,
+                AssistantRunStatus.COMPLETED,
+                null,
+                nextSteps,
+                List.of(NO_EMERGENCY_DISCLOSURE),
+                List.of(),
+                List.of(),
+                null,
+                CLINICAL_DISCLAIMER,
+                safety == null ? List.of() : safety.safetyFlags()
+        );
+    }
+
+    private ResponsePlan planCombinedResponse(
+            String userId,
+            String actorEmail,
+            String actorRole,
+            String rawMessage,
+            AssistantAgentResult symptom,
+            AssistantAgentResult report,
+            AssistantAgentResult knowledge,
+            AssistantAgentResult explainability,
+            AssistantAgentResult safety,
+            int retentionDays,
+            boolean aiConsentGranted
+    ) {
+        Map<String, Object> reportOut = report.structuredOutput();
+        Map<String, Object> symptomOut = symptom.structuredOutput();
+        boolean reportFound = Boolean.TRUE.equals(reportOut.get("reportFound"));
+        boolean symptomSucceeded = symptom.status() == AssistantAgentResultStatus.SUCCEEDED;
+        boolean symptomBlocked = symptom.status() == AssistantAgentResultStatus.BLOCKED;
+
+        Map<String, Object> output = new LinkedHashMap<>();
+        // Preserve full grounded report fields so original values, units, ranges, and dates are never lost.
+        output.putAll(reportOut);
+        output.put("responseType", "COMBINED_ANALYSIS");
+        output.put("reportFound", reportFound);
+        output.put("symptomStatus", symptom.status().name());
+        output.put("symptomSummary", symptom.summary());
+        if (symptomOut.containsKey("missingFields")) {
+            output.put("missingFields", symptomOut.get("missingFields"));
+        }
+        if (symptomOut.containsKey("consentRequired")) {
+            output.put("consentRequired", symptomOut.get("consentRequired"));
+        }
+        if (symptomOut.containsKey("sessionId")) {
+            output.put("sessionId", symptomOut.get("sessionId"));
+        }
+        output.put("emergencyAlertTriggered", false);
+        String urgency = symptomSucceeded
+                ? stringValue(symptomOut.get("urgencyLevel"), "ROUTINE_CARE")
+                : "ROUTINE_CARE";
+        output.put("urgencyLevel", urgency);
+        output.put("disclaimer", CLINICAL_DISCLAIMER);
+        output.put("retentionDays", retentionDays);
+        output.put("retentionNote", retentionNote(retentionDays));
+        output.put("localScreening", screeningDisclosure(aiConsentGranted));
+
+        if (knowledge != null && knowledge.status() == AssistantAgentResultStatus.SUCCEEDED) {
+            output.put("knowledgeSources", knowledge.structuredOutput().get("sources"));
+        }
+        if (explainability != null && explainability.status() == AssistantAgentResultStatus.SUCCEEDED) {
+            output.put("explainability", explainability.structuredOutput());
+            output.put("reasoningSummary", explainability.structuredOutput().get("reasoningSummary"));
+            output.put("evidence", explainability.structuredOutput().get("evidence"));
+            output.put("uncertainties", explainability.structuredOutput().get("uncertainties"));
+        }
+
+        // Merge key points, limitations, next steps, questions, and specialties from both agents.
+        LinkedHashSet<String> keyPoints = new LinkedHashSet<>();
+        if (reportFound) {
+            keyPoints.addAll(buildReportKeyPoints(reportOut));
+        }
+        if (symptomSucceeded) {
+            keyPoints.addAll(stringList(symptomOut.get("keyPoints")));
+        }
+
+        LinkedHashSet<String> limitations = new LinkedHashSet<>();
+        limitations.addAll(report.limitations());
+        limitations.addAll(symptom.limitations());
+        if (knowledge != null) limitations.addAll(knowledge.limitations());
+        if (explainability != null) limitations.addAll(explainability.limitations());
+        limitations.add(NO_EMERGENCY_DISCLOSURE);
+
+        LinkedHashSet<String> nextSteps = new LinkedHashSet<>();
+        if (symptomSucceeded) {
+            nextSteps.addAll(stringList(symptomOut.get("nextSteps")));
+        } else if (symptomBlocked && symptomOut.containsKey("missingFields")) {
+            nextSteps.add("To complete symptom evaluation alongside your report, share how long the symptoms lasted, how severe they feel (mild/moderate/severe), your age, and confirm whether any emergency warning signs are present.");
+        }
+        nextSteps.addAll(stringList(reportOut.get("nextSteps")));
+        if (reportFound) {
+            nextSteps.add("Review both your reported symptoms and the original extracted report values with a licensed clinician.");
+        }
+
+        LinkedHashSet<String> questions = new LinkedHashSet<>();
+        questions.addAll(stringList(reportOut.get("recommendedQuestionsForDoctor")));
+        questions.addAll(stringList(symptomOut.get("questionsForDoctor")));
+
+        LinkedHashSet<String> specialties = new LinkedHashSet<>(stringList(symptomOut.get("recommendedSpecialties")));
+        if (specialties.isEmpty()) {
+            specialties.add("Primary Care");
+        }
+
+        // Build unified narrative; enrich via AI synthesis ONLY when explicitly consented and report is available.
+        String unifiedSummary = buildDeterministicCombinedSummary(symptom, report, reportFound, symptomSucceeded);
+        boolean aiUsed = symptom.model() != null;
+        String model = symptom.model();
+
+        if (reportFound && aiConsentGranted && aiGatewayService.isConfigured()) {
+            AiSynthesisResult ai = synthesizeGroundedReportResponse(
+                    userId, actorEmail, actorRole, rawMessage, symptom.summary(), reportOut);
+            if (ai != null) {
+                unifiedSummary = ai.summary();
+                output.put("aiInterpretation", ai.summary());
+                aiUsed = true;
+                model = ai.model();
+                if (!ai.nextSteps().isEmpty()) {
+                    nextSteps.addAll(ai.nextSteps());
+                }
+                if (!ai.questionsForDoctor().isEmpty()) {
+                    questions.addAll(ai.questionsForDoctor());
+                }
+            }
+        }
+
+        output.put("summary", unifiedSummary);
+        output.put("aiUsed", aiUsed);
+        output.put("keyPoints", List.copyOf(keyPoints));
+        output.put("limitations", List.copyOf(limitations));
+        output.put("nextSteps", List.copyOf(nextSteps));
+        output.put("questionsForDoctor", List.copyOf(questions));
+        output.put("recommendedSpecialties", List.copyOf(specialties));
+
+        AssistantRunStatus runStatus = (reportFound || symptomSucceeded)
+                ? AssistantRunStatus.COMPLETED
+                : AssistantRunStatus.BLOCKED;
+        String errorCode = runStatus == AssistantRunStatus.COMPLETED ? null : "CLARIFICATION_REQUIRED";
+        String content = unifiedSummary + " " + CLINICAL_DISCLAIMER;
+
+        List<String> combinedSafetyFlags = new ArrayList<>();
+        if (safety != null) combinedSafetyFlags.addAll(safety.safetyFlags());
+        combinedSafetyFlags.addAll(report.safetyFlags());
+        combinedSafetyFlags.addAll(symptom.safetyFlags());
+
+        return new ResponsePlan(
+                "COMBINED_ANALYSIS",
+                urgency,
+                false,
+                content,
+                output,
+                runStatus,
+                errorCode,
+                List.copyOf(nextSteps),
+                List.copyOf(limitations),
+                List.copyOf(questions),
+                List.copyOf(specialties),
+                null,
+                CLINICAL_DISCLAIMER,
+                combinedSafetyFlags,
+                aiUsed,
+                model
+        );
+    }
+
+    private String buildDeterministicCombinedSummary(
+            AssistantAgentResult symptom,
+            AssistantAgentResult report,
+            boolean reportFound,
+            boolean symptomSucceeded
+    ) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("I reviewed both your symptom concern and your medical report together.\n\n");
+        sb.append("Report findings: ");
+        if (reportFound) {
+            sb.append(report.summary());
+        } else {
+            sb.append("No matching uploaded report was found in your account. Attach a PDF report in this chat to correlate lab values with your symptoms.");
+        }
+        sb.append("\n\nSymptom review: ");
+        if (symptomSucceeded) {
+            sb.append(symptom.summary());
+        } else {
+            sb.append(symptom.summary());
+        }
+        return sb.toString();
+    }
+
+    private boolean shouldEnrichReportQuestion(String rawMessage, Map<String, Object> reportOutput) {
+        if (rawMessage == null || rawMessage.isBlank()) {
+            return false;
+        }
+        if (reportOutput.containsKey("focusedMetrics")) {
+            return true;
+        }
+        String lower = rawMessage.toLowerCase(Locale.ROOT);
+        return lower.contains("what does") || lower.contains("mean") || lower.contains("abnormal")
+                || lower.contains("explain") || lower.contains("why") || lower.contains("concern")
+                || lower.contains("high") || lower.contains("low");
+    }
+
+    private AiSynthesisResult synthesizeGroundedReportResponse(
+            String userId,
+            String actorEmail,
+            String actorRole,
+            String rawMessage,
+            String symptomSummary,
+            Map<String, Object> reportOutput
+    ) {
+        try {
+            String sanitizedMessage = aiInputSecurityService.screenUserText(
+                    "Assistant message",
+                    rawMessage,
+                    20000,
+                    true,
+                    "ASSISTANT_MESSAGE",
+                    userId,
+                    actorEmail,
+                    actorRole,
+                    "ASSISTANT_CONVERSATION"
+            ).getSanitizedInput();
+
+            StringBuilder data = new StringBuilder();
+            data.append("User question: ").append(sanitizedMessage).append("\n");
+            if (symptomSummary != null && !symptomSummary.isBlank()) {
+                data.append("Symptom agent output: ").append(symptomSummary).append("\n");
+            }
+            data.append("Report file: ").append(reportOutput.getOrDefault("fileName", "unknown")).append("\n");
+            if (reportOutput.get("reportDate") != null) {
+                data.append("Report date: ").append(reportOutput.get("reportDate")).append("\n");
+            }
+            if (reportOutput.get("labOrFacilityName") != null) {
+                data.append("Facility: ").append(reportOutput.get("labOrFacilityName")).append("\n");
+            }
+            data.append("Extracted metrics (SOURCE OF TRUTH — preserve exact values, units, and reference ranges; do NOT invent any value):\n");
+            Object metrics = reportOutput.get("extractedMetrics");
+            if (metrics instanceof List<?> list && !list.isEmpty()) {
+                int count = 0;
+                for (Object item : list) {
+                    if (item instanceof Map<?, ?> m && count < 40) {
+                        data.append("- ").append(m.get("parameterName"))
+                                .append(": ").append(m.get("value"))
+                                .append(" ").append(m.get("unit") == null ? "" : m.get("unit"))
+                                .append(" (ref: ").append(m.get("referenceRange") == null ? "N/A" : m.get("referenceRange"))
+                                .append(", flag: ").append(m.get("flag") == null ? "UNCLEAR" : m.get("flag"))
+                                .append(")\n");
+                        count++;
+                    }
+                }
+            } else {
+                data.append("- none extracted\n");
+            }
+
+            String system = """
+                    You are MediBridge Health Assistant synthesizing symptom context and extracted medical report findings.
+                    HARD RULES:
+                    - Do NOT diagnose diseases or prescribe medicines/doses.
+                    - Do NOT invent or alter any lab value, unit, reference range, or report date.
+                    - Clearly distinguish extracted report values from your general interpretation.
+                    - Be cautious and advise discussing results with a licensed clinician.
+                    - Return ONLY a JSON object (no markdown fences):
+                    {
+                      "summary": "clear unified patient-friendly explanation connecting the findings",
+                      "nextSteps": ["2-5 practical non-prescriptive next steps"],
+                      "questionsForDoctor": ["2-4 helpful questions for a clinician"]
+                    }
+                    """;
+
+            AiProvider.AiProviderResponse response = aiGatewayService.complete(
+                    userId,
+                    List.of(
+                            new AiProvider.AiMessage("system", system),
+                            new AiProvider.AiMessage("user", data.toString())
+                    ),
+                    "ASSISTANT_SYNTHESIS"
+            );
+            JsonNode node = aiOutputValidator.parseAndValidateJsonObject(response.content(), List.of("summary"));
+            String summary = aiOutputValidator.safeText(node, "summary", 2500, "");
+            if (summary.isBlank()) {
+                return null;
+            }
+            List<String> nextSteps = aiOutputValidator.safeStringList(node, "nextSteps", 6, 300);
+            List<String> questions = aiOutputValidator.safeStringList(node, "questionsForDoctor", 6, 300);
+            String model = response.model() == null || response.model().isBlank()
+                    ? aiGatewayService.configuredModel()
+                    : response.model();
+            return new AiSynthesisResult(summary, nextSteps, questions, model);
+        } catch (BadRequestException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            log.warn("Unified AI synthesis unavailable; falling back to deterministic combined response ({}).",
+                    ex.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    private record AiSynthesisResult(
+            String summary,
+            List<String> nextSteps,
+            List<String> questionsForDoctor,
+            String model
+    ) {
+    }
+
     private record ResponsePlan(
             String responseType,
             String urgencyLevel,
@@ -924,7 +1573,29 @@ public class AssistantOrchestrationService {
             List<String> recommendedSpecialties,
             String emergencyGuidance,
             String disclaimer,
-            List<String> safetyFlags
+            List<String> safetyFlags,
+            Boolean llmUsedOverride,
+            String modelOverride
     ) {
+        private ResponsePlan(
+                String responseType,
+                String urgencyLevel,
+                boolean emergencyAlertTriggered,
+                String content,
+                Map<String, Object> structuredOutput,
+                AssistantRunStatus runStatus,
+                String errorCode,
+                List<String> nextSteps,
+                List<String> limitations,
+                List<String> questionsForDoctor,
+                List<String> recommendedSpecialties,
+                String emergencyGuidance,
+                String disclaimer,
+                List<String> safetyFlags
+        ) {
+            this(responseType, urgencyLevel, emergencyAlertTriggered, content, structuredOutput, runStatus,
+                    errorCode, nextSteps, limitations, questionsForDoctor, recommendedSpecialties,
+                    emergencyGuidance, disclaimer, safetyFlags, null, null);
+        }
     }
 }

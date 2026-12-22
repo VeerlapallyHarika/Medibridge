@@ -1,6 +1,7 @@
-import { apiRequest } from './client';
+import { apiRequest, uploadMultipart } from './client';
 import type {
   AssistantConversation,
+  AssistantConversationReport,
   AssistantMessage,
   AssistantResponse,
   AssistantSendMessageRequest,
@@ -8,7 +9,7 @@ import type {
 } from '@/types/ai';
 
 /**
- * Patient-scoped multi-agent assistant API.
+ * Patient-scoped unified Health Assistant API.
  *
  * Identity is always derived from the authenticated session; no patient identifier is sent from
  * the client. AI consent is explicit per request and is never stored as a blanket preference.
@@ -35,6 +36,12 @@ export const assistantService = {
     );
   },
 
+  listConversationReports(conversationId: string): Promise<AssistantConversationReport[]> {
+    return apiRequest<AssistantConversationReport[]>(
+      `/patient/assistant/conversations/${encodeURIComponent(conversationId)}/reports`,
+    );
+  },
+
   sendMessage(
     conversationId: string,
     payload: AssistantSendMessageRequest,
@@ -45,6 +52,36 @@ export const assistantService = {
         method: 'POST',
         body: payload,
       },
+    );
+  },
+
+  uploadReportAndMessage(
+    conversationId: string,
+    params: {
+      file: File;
+      message?: string;
+      reportType?: string;
+      aiConsentGranted: boolean;
+      locale?: string;
+    },
+    onProgress?: (percent: number) => void,
+  ): Promise<AssistantResponse> {
+    const formData = new FormData();
+    formData.append('file', params.file);
+    if (params.reportType) {
+      formData.append('reportType', params.reportType);
+    }
+    if (params.message && params.message.trim().length > 0) {
+      formData.append('message', params.message.trim());
+    }
+    formData.append('aiConsentGranted', String(Boolean(params.aiConsentGranted)));
+    if (params.locale) {
+      formData.append('locale', params.locale);
+    }
+    return uploadMultipart<AssistantResponse>(
+      `/patient/assistant/conversations/${encodeURIComponent(conversationId)}/reports`,
+      formData,
+      onProgress,
     );
   },
 };

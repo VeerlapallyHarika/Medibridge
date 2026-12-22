@@ -41,7 +41,7 @@ app:
     base-url: ${AI_BASE_URL:}
     connect-timeout-ms: ${AI_CONNECT_TIMEOUT_MS:5000}
     response-timeout-ms: ${AI_RESPONSE_TIMEOUT_MS:20000}
-    max-retries: ${AI_MAX_RETRIES:1}
+    max-retries: ${AI_MAX_RETRIES:2}
     max-input-chars: ${AI_MAX_INPUT_CHARS:12000}
     max-output-tokens: ${AI_MAX_OUTPUT_TOKENS:4096}
     max-requests-per-minute: ${AI_MAX_REQUESTS_PER_MINUTE:10}

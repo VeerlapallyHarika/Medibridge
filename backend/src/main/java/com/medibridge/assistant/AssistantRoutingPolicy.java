@@ -21,10 +21,15 @@ import java.util.Set;
 public class AssistantRoutingPolicy {
 
     private static final Set<String> SYMPTOM_TERMS = Set.of(
-            "symptom", "pain", "ache", "fever", "cough", "headache", "migraine", "nausea",
-            "vomit", "rash", "dizzy", "fatigue", "bleed", "breath", "swelling", "chest",
-            "stomach", "sore", "diarrhea", "constipation", "palpitation", "numb", "weak",
-            "seizure", "anxiety", "tired", "throat", "infection", "injury", "burn", "cramp"
+            "symptom", "symptoms", "pain", "ache", "aches", "fever", "feverish", "cough", "coughing",
+            "headache", "headaches", "migraine", "migraines", "nausea", "nauseous", "vomit", "vomiting",
+            "rash", "dizzy", "dizziness", "lightheaded", "fatigue", "fatigued", "exhausted", "weakness",
+            "bleed", "bleeding", "breath", "shortness of breath", "swelling", "swollen", "chest",
+            "stomach", "abdominal", "sore", "sore throat", "diarrhea", "constipation", "palpitation",
+            "palpitations", "numb", "numbness", "tingling", "weak", "seizure", "anxiety", "tired",
+            "tiredness", "throat", "infection", "injury", "burn", "cramp", "cramps", "chills",
+            "body ache", "back pain", "joint pain", "itching", "itchy", "insomnia", "drowsy", "wheeze",
+            "congestion", "runny nose", "sneezing", "faint", "fainting"
     );
 
     private static final Set<String> EDUCATION_TERMS = Set.of(
@@ -41,14 +46,43 @@ public class AssistantRoutingPolicy {
     );
 
     private static final Set<String> PERSONAL_SYMPTOM_MARKERS = Set.of(
-            "i have", "i've", "i am", "i'm", "experiencing", "suffering", "feeling",
-            "my", "since yesterday", "since last", "for days", "for weeks", "for hours"
+            "i have", "i've", "i am", "i'm", "experiencing", "suffering", "feeling", "feel",
+            "my ", "getting", "hurts", "hurting", "since yesterday", "since last", "since morning",
+            "for days", "for weeks", "for hours", "for a few days", "started", "worsening", "getting worse"
     );
 
     private static final Set<String> REPORT_TERMS = Set.of(
-            "report", "lab", "labs", "laboratory", "pdf", "upload", "uploaded", "result", "results",
-            "blood test", "cbc", "hemoglobin", "glucose", "hba1c", "a1c", "cholesterol", "lipid",
-            "thyroid", "tsh", "creatinine", "urinalysis", "biomarker", "metric", "findings", "scan", "imaging"
+            "report", "reports", "lab", "labs", "laboratory", "pdf", "upload", "uploaded", "result", "results",
+            "blood test", "blood report", "cbc", "complete blood count", "hemoglobin", "hgb", "hb",
+            "wbc", "white blood cell", "white blood cells", "rbc", "red blood cell", "red blood cells",
+            "platelet", "platelets", "hematocrit", "hct", "mcv", "mch", "mchc", "rdw",
+            "neutrophil", "neutrophils", "lymphocyte", "lymphocytes", "monocyte", "eosinophil", "basophil",
+            "glucose", "fasting glucose", "hba1c", "a1c", "cholesterol", "lipid", "ldl", "hdl",
+            "triglyceride", "triglycerides", "thyroid", "tsh", "t3", "t4", "creatinine", "bun", "egfr",
+            "alt", "ast", "bilirubin", "uric acid", "ferritin", "iron", "vitamin d", "b12",
+            "urinalysis", "biomarker", "metric", "metrics", "findings", "scan", "imaging",
+            "abnormal", "out of range", "reference range", "lab value", "blood value"
+    );
+
+    private static final Set<String> GREETING_EXACT = Set.of(
+            "hi", "hello", "hey", "hii", "hiii", "yo", "good morning", "good afternoon",
+            "good evening", "good night", "how are you", "how are you doing", "thanks",
+            "thank you", "thank you so much", "thanks a lot", "bye", "goodbye", "see you",
+            "help", "who are you", "what can you do", "what can you help with", "ok", "okay", "got it"
+    );
+
+    private static final Set<String> REPORT_FOLLOW_UP_MARKERS = Set.of(
+            "value", "values", "level", "levels", "range", "normal", "high", "low", "abnormal",
+            "uploaded", "file", "pdf", "document", "attachment", "attached", "summarize", "summary",
+            "mean", "means", "meaning", "explain that", "explain this", "what about"
+    );
+
+    private static final Set<String> SYMPTOM_FOLLOW_UP_MARKERS = Set.of(
+            "since", "yesterday", "morning", "night", "today", "days", "hours", "weeks",
+            "mild", "moderate", "severe", "worse", "worsening", "better", "improving",
+            "still", "also", "started", "it hurts", "it is", "it's", "they are",
+            "should i see a doctor", "what should i do", "what else", "could it be",
+            "next step", "next steps", "self-care", "self care", "remedy", "remedies"
     );
 
     private static final Set<String> EXPLANATION_TERMS = Set.of(
@@ -63,6 +97,34 @@ public class AssistantRoutingPolicy {
             "what next", "next steps"
     );
 
+    /**
+     * Scoped conversation context supplied by the orchestrator for follow-up routing.
+     * Contains only metadata from the authenticated patient's active conversation.
+     */
+    public record ConversationContext(
+            String attachedReportId,
+            List<String> conversationReportIds,
+            List<String> lastSelectedAgents,
+            List<String> recentUserMessages
+    ) {
+        public static ConversationContext empty() {
+            return new ConversationContext(null, List.of(), List.of(), List.of());
+        }
+
+        public boolean hasConversationReports() {
+            return (attachedReportId != null && !attachedReportId.isBlank())
+                    || (conversationReportIds != null && !conversationReportIds.isEmpty());
+        }
+
+        public boolean lastTurnUsedSymptomAgent() {
+            return lastSelectedAgents != null && lastSelectedAgents.contains(AssistantAgentType.SYMPTOM_ANALYSIS.name());
+        }
+
+        public boolean lastTurnUsedReportAgent() {
+            return lastSelectedAgents != null && lastSelectedAgents.contains(AssistantAgentType.REPORT_ANALYSIS.name());
+        }
+    }
+
     private final AssistantFeatureGate featureGate;
 
     public AssistantRoutingPolicy(AssistantFeatureGate featureGate) {
@@ -74,9 +136,18 @@ public class AssistantRoutingPolicy {
             AssistantDtos.SymptomContext symptomContext,
             boolean emergencyTriggered
     ) {
+        return decide(userMessage, symptomContext, emergencyTriggered, ConversationContext.empty());
+    }
+
+    public AssistantRoutingDecision decide(
+            String userMessage,
+            AssistantDtos.SymptomContext symptomContext,
+            boolean emergencyTriggered,
+            ConversationContext conversationContext
+    ) {
+        ConversationContext ctx = conversationContext == null ? ConversationContext.empty() : conversationContext;
         LinkedHashSet<AssistantAgentType> selected = new LinkedHashSet<>();
         List<String> reasons = new ArrayList<>();
-        String normalized = normalize(userMessage);
 
         selected.add(AssistantAgentType.SAFETY);
         reasons.add("Deterministic local emergency screening always runs before optional AI capabilities.");
@@ -91,16 +162,29 @@ public class AssistantRoutingPolicy {
             );
         }
 
-        IntentSignals intents = detectIntents(userMessage, symptomContext);
+        IntentSignals intents = detectIntents(userMessage, symptomContext, ctx);
+        boolean greetingIntent = intents.greetingIntent();
         boolean symptomIntent = intents.symptomIntent();
         boolean educationIntent = intents.educationIntent();
         boolean reportIntent = intents.reportIntent();
         boolean explanationIntent = intents.explanationIntent();
 
+        if (greetingIntent && !symptomIntent && !reportIntent && !educationIntent) {
+            reasons.add("Greeting or conversational message detected; responding directly through the Health Assistant without activating specialist agents.");
+            return new AssistantRoutingDecision(
+                    featureGate.routingPolicyVersion(),
+                    List.copyOf(selected),
+                    List.copyOf(reasons),
+                    true
+            );
+        }
+
         if (symptomIntent) {
             if (featureGate.isAgentEnabled(AssistantAgentType.SYMPTOM_ANALYSIS)) {
                 selected.add(AssistantAgentType.SYMPTOM_ANALYSIS);
-                reasons.add("Symptoms or structured symptom context were detected and the symptom-analysis capability is enabled.");
+                reasons.add(ctx.lastTurnUsedSymptomAgent() && !hasAnyTerm(normalize(userMessage), SYMPTOM_TERMS)
+                        ? "Follow-up matched prior symptom discussion in this conversation; symptom analysis was selected."
+                        : "Symptoms or structured symptom context were detected and the symptom-analysis capability is enabled.");
             } else {
                 reasons.add("A symptom request was detected, but the symptom-analysis capability is disabled in this deployment.");
             }
@@ -109,7 +193,9 @@ public class AssistantRoutingPolicy {
         if (reportIntent) {
             if (featureGate.isAgentEnabled(AssistantAgentType.REPORT_ANALYSIS)) {
                 selected.add(AssistantAgentType.REPORT_ANALYSIS);
-                reasons.add("A report/lab-result request was detected and report analysis is enabled (grounded to patient-owned extracted report data only).");
+                reasons.add(ctx.attachedReportId() != null && !ctx.attachedReportId().isBlank()
+                        ? "A medical report is attached or referenced in this conversation; report analysis was selected."
+                        : "A report/lab-result request was detected and report analysis is enabled (grounded to patient-owned extracted report data only).");
             } else {
                 reasons.add("A report/lab-result request was detected, but report analysis is disabled in this deployment.");
             }
@@ -166,11 +252,25 @@ public class AssistantRoutingPolicy {
     }
 
     public IntentSignals detectIntents(String userMessage, AssistantDtos.SymptomContext symptomContext) {
+        return detectIntents(userMessage, symptomContext, ConversationContext.empty());
+    }
+
+    public IntentSignals detectIntents(
+            String userMessage,
+            AssistantDtos.SymptomContext symptomContext,
+            ConversationContext conversationContext
+    ) {
+        ConversationContext ctx = conversationContext == null ? ConversationContext.empty() : conversationContext;
         String normalized = normalize(userMessage);
         boolean structuredSymptom = hasStructuredSymptomContext(symptomContext);
         boolean rawSymptom = structuredSymptom || hasAnyTerm(normalized, SYMPTOM_TERMS);
         boolean educationIntent = looksLikeHealthEducation(normalized);
-        boolean reportIntent = looksLikeReportRequest(normalized, userMessage);
+        boolean explicitReport = looksLikeReportRequest(normalized, userMessage);
+        boolean attachedReport = ctx.attachedReportId() != null && !ctx.attachedReportId().isBlank();
+        boolean contextualReportFollowUp = ctx.hasConversationReports()
+                && hasAnyTerm(normalized, REPORT_FOLLOW_UP_MARKERS)
+                && !looksLikeGreeting(normalized);
+        boolean reportIntent = explicitReport || attachedReport || contextualReportFollowUp;
         boolean explanationIntent = looksLikeExplanationRequest(normalized);
 
         // Pure general health-education questions that mention a symptom term (e.g., "What is migraine? Explain...")
@@ -178,7 +278,35 @@ public class AssistantRoutingPolicy {
         boolean symptomIntent = structuredSymptom
                 || (rawSymptom && (!educationIntent || hasAnyTerm(normalized, PERSONAL_SYMPTOM_MARKERS)));
 
-        return new IntentSignals(symptomIntent, educationIntent, reportIntent, explanationIntent);
+        // Follow-up about previously discussed symptoms (e.g., "It started yesterday and feels moderate",
+        // "Should I see a doctor?", "What else could cause it?").
+        if (!symptomIntent && !reportIntent && ctx.lastTurnUsedSymptomAgent() && !looksLikeGreeting(normalized)) {
+            boolean isShortFollowUp = normalized.length() <= 160 && hasAnyTerm(normalized, SYMPTOM_FOLLOW_UP_MARKERS);
+            boolean isPureNewEducation = normalized.startsWith("what is ") || normalized.startsWith("what are ")
+                    || normalized.startsWith("tell me about ") || normalized.startsWith("how to prevent ");
+            if (isShortFollowUp && !isPureNewEducation) {
+                symptomIntent = true;
+            }
+        }
+
+        // Pure conversational greetings without medical intent.
+        boolean greetingIntent = looksLikeGreeting(normalized) && !symptomIntent && !reportIntent;
+        if (greetingIntent) {
+            educationIntent = false;
+        }
+
+        return new IntentSignals(symptomIntent, educationIntent, reportIntent, explanationIntent, greetingIntent);
+    }
+
+    public boolean looksLikeGreeting(String normalized) {
+        if (normalized == null || normalized.isBlank()) {
+            return false;
+        }
+        String stripped = normalized.replaceAll("[!.,?]+$", "").trim();
+        if (GREETING_EXACT.contains(stripped)) {
+            return true;
+        }
+        return stripped.matches("^(hi|hello|hey|good morning|good afternoon|good evening)[\\s,]+(there|medibridge|assistant|health assistant|bot|doc|team)?$");
     }
 
     private boolean hasStructuredSymptomContext(AssistantDtos.SymptomContext context) {
@@ -227,8 +355,17 @@ public class AssistantRoutingPolicy {
             boolean symptomIntent,
             boolean educationIntent,
             boolean reportIntent,
-            boolean explanationIntent
+            boolean explanationIntent,
+            boolean greetingIntent
     ) {
+        public IntentSignals(
+                boolean symptomIntent,
+                boolean educationIntent,
+                boolean reportIntent,
+                boolean explanationIntent
+        ) {
+            this(symptomIntent, educationIntent, reportIntent, explanationIntent, false);
+        }
     }
 
     private static boolean containsToken(String normalized, String term) {

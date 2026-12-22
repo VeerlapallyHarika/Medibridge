@@ -100,11 +100,13 @@ export interface MedicalReport {
 // ---------------------------------------------------------------------------
 
 export type AssistantResponseType =
+  | 'GREETING'
   | 'EMERGENCY_ESCALATION'
   | 'CONSENT_REQUIRED'
   | 'CLARIFICATION'
   | 'SYMPTOM_ASSESSMENT'
   | 'REPORT_ANALYSIS'
+  | 'COMBINED_ANALYSIS'
   | 'GENERAL_GUIDANCE'
   | 'AI_UNAVAILABLE'
   | 'CAPABILITY_DISABLED'
@@ -169,6 +171,18 @@ export interface AssistantSendMessageRequest {
   aiConsentGranted: boolean;
   locale?: string;
   symptomContext?: AssistantStructuredSymptomContext;
+  reportId?: string;
+}
+
+export interface AssistantConversationReport {
+  reportId: string;
+  fileName: string;
+  reportType?: string | null;
+  reportDate?: string | null;
+  labOrFacilityName?: string | null;
+  analysisStatus: ReportAnalysisStatus | string;
+  extractedMetricCount: number;
+  uploadedAt?: string | null;
 }
 
 export interface AssistantResponse {

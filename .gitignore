@@ -9,11 +9,20 @@ node_modules
 # Build outputs
 dist
 dist-ssr
+target/
+*.class
+surefire-reports/
 
-# Local env
+# Local environment
 .env
 .env.local
 .env.*.local
+
+# Generated patient reports - never commit
+backend/data/reports/
+
+# TypeScript build cache
+*.tsbuildinfo
 
 # Editor
 .vscode/*

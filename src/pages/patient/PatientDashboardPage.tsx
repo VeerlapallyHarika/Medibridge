@@ -43,9 +43,9 @@ export function PatientDashboardPage() {
         </div>
         <div className="flex flex-wrap gap-2.5">
           <Button variant="secondary" size="sm" asChild>
-            <Link to="/patient/symptom-assistant">
+            <Link to="/patient/assistant">
               <Activity className="h-4 w-4" aria-hidden="true" />
-              Symptom Assistant
+              Health Assistant
             </Link>
           </Button>
           <Button
@@ -66,15 +66,15 @@ export function PatientDashboardPage() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {[
           {
-            title: 'AI Symptom Assistant',
-            desc: 'Guided symptom navigation & red-flag check',
-            to: '/patient/symptom-assistant',
+            title: 'Health Assistant',
+            desc: 'Ask about symptoms, lab reports, or health',
+            to: '/patient/assistant',
             icon: Activity,
           },
           {
-            title: 'Analyze Lab PDF',
-            desc: 'Extract metrics & plain-language notes',
-            to: '/patient/report-analyzer',
+            title: 'My Medical Reports',
+            desc: 'View saved PDFs & extracted lab values',
+            to: '/patient/reports',
             icon: FileSearch,
           },
           {
@@ -253,7 +253,7 @@ export function PatientDashboardPage() {
                     description="Upload a lab or diagnostic PDF to extract structured values and explanations."
                     action={
                       <Button variant="outline" size="sm" asChild>
-                        <Link to="/patient/report-analyzer">Analyze a Report</Link>
+                        <Link to="/patient/assistant">Ask Health Assistant</Link>
                       </Button>
                     }
                   />
@@ -266,7 +266,7 @@ export function PatientDashboardPage() {
               <CardHeader className="flex flex-row items-center justify-between space-y-0">
                 <CardTitle className="text-base">Recent AI Assessments</CardTitle>
                 <Button variant="ghost" size="sm" asChild>
-                  <Link to="/patient/symptom-assistant">New</Link>
+                  <Link to="/patient/assistant">New</Link>
                 </Button>
               </CardHeader>
               <CardContent>
@@ -275,7 +275,7 @@ export function PatientDashboardPage() {
                     {data.recentAssessments.map((session) => (
                       <Link
                         key={session.sessionId}
-                        to={`/patient/symptom-assistant?session=${session.sessionId}`}
+                        to="/patient/assistant"
                         className="block rounded-lg border border-border p-3 hover:bg-muted/40"
                       >
                         <div className="flex items-center justify-between gap-2">

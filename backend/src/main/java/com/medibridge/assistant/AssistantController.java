@@ -4,13 +4,16 @@ import com.medibridge.security.AuthenticatedUser;
 import com.medibridge.security.SecurityUtils;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 
@@ -65,6 +68,41 @@ public class AssistantController {
                 user.getRole().name(),
                 conversationId,
                 request
+        );
+        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    @GetMapping("/conversations/{conversationId}/reports")
+    public List<AssistantDtos.ConversationReportDto> listConversationReports(@PathVariable String conversationId) {
+        return orchestrationService.listConversationReports(
+                SecurityUtils.requireCurrentUser().getUserId(),
+                conversationId
+        );
+    }
+
+    @PostMapping(
+            value = "/conversations/{conversationId}/reports",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE
+    )
+    public ResponseEntity<AssistantDtos.AssistantResponse> uploadReportAndSendMessage(
+            @PathVariable String conversationId,
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "reportType", required = false) String reportType,
+            @RequestParam(value = "message", required = false) String message,
+            @RequestParam(value = "aiConsentGranted", required = false, defaultValue = "false") boolean aiConsentGranted,
+            @RequestParam(value = "locale", required = false) String locale
+    ) {
+        AuthenticatedUser user = SecurityUtils.requireCurrentUser();
+        AssistantDtos.AssistantResponse response = orchestrationService.uploadReportAndMessage(
+                user.getUserId(),
+                user.getEmail(),
+                user.getRole().name(),
+                conversationId,
+                file,
+                reportType,
+                message,
+                aiConsentGranted,
+                locale
         );
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
