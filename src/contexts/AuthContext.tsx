@@ -21,7 +21,7 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 export function getDashboardPathForRole(role: UserRole): string {
   switch (role) {
     case 'PATIENT':
-      return '/patient/dashboard';
+      return '/patient/assistant';
     case 'DOCTOR':
       return '/doctor/dashboard';
     case 'HOSPITAL_ADMIN':
