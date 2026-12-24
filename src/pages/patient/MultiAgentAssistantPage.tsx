@@ -1,40 +1,40 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
   ArrowUp,
   Bot,
+  Check,
   CheckCircle2,
+  Copy,
   ExternalLink,
   FileText,
   HelpCircle,
   History,
   Info,
   Loader2,
+  Menu,
   MessageSquarePlus,
   Paperclip,
   Plus,
+  RefreshCw,
+  Search,
   ShieldAlert,
   SlidersHorizontal,
   Sparkles,
+  Square,
   Stethoscope,
+  Trash2,
   UploadCloud,
+  Workflow,
   X,
 } from 'lucide-react';
 import { assistantService } from '@/services/api/assistantService';
-import { useApiQuery } from '@/hooks/useApiQuery';
-import type {
-  AssistantConversation,
-  AssistantConversationReport,
-  AssistantMessage,
-  AssistantSendMessageRequest,
-  AssistantStructuredSymptomContext,
-  SymptomAssessmentInput,
-  SymptomSeverity,
-} from '@/types/ai';
-import type { ApiError } from '@/types/common';
+import { AssistantWorkflowPanel } from '@/components/common/AssistantWorkflowPanel';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { ServiceState } from '@/components/common/ServiceState';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { usePortalNavigation } from '@/components/layout/PortalNavContext';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -59,7 +59,19 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { useApiQuery } from '@/hooks/useApiQuery';
 import { cn, formatDateTime, formatFileSize } from '@/lib/utils';
+import type {
+  AssistantConversation,
+  AssistantConversationReport,
+  AssistantMessage,
+  AssistantSendMessageRequest,
+  AssistantStructuredSymptomContext,
+  SymptomAssessmentInput,
+  SymptomSeverity,
+  WorkflowSnapshot,
+} from '@/types/ai';
+import type { ApiError } from '@/types/common';
 
 const MAX_MESSAGE_CHARS = 20000;
 const MAX_PDF_SIZE_BYTES = 15 * 1024 * 1024; // 15 MB
@@ -214,6 +226,7 @@ function asSourceList(value: unknown): KnowledgeSourceLink[] {
 
 function asAttachedReport(structured?: Record<string, unknown> | null): {
   fileName: string;
+  reportId?: string;
   reportType?: string;
   reportDate?: string;
   analysisStatus?: string;
@@ -226,6 +239,7 @@ function asAttachedReport(structured?: Record<string, unknown> | null): {
   if (!fileName) return null;
   return {
     fileName,
+    reportId: asString(map.reportId) ?? asString(structured.reportId),
     reportType: asString(map.reportType),
     reportDate: asString(map.reportDate),
     analysisStatus: asString(map.analysisStatus),
@@ -261,43 +275,23 @@ function buildSymptomContext(draft: SymptomDraft): AssistantStructuredSymptomCon
   };
 }
 
-function buildActivitySteps(message: string, hasFile: boolean): string[] {
-  const lower = message.toLowerCase();
-  const hasSymptomWords =
-    /\b(symptom|pain|ache|fever|cough|headache|migraine|nausea|rash|dizzy|fatigue|tired|swelling|throat|stomach|cramp|weak|bleed|breath|chest)\b/.test(
-      lower,
-    );
-  const hasReportWords =
-    hasFile ||
-    /\b(report|lab|blood|cbc|wbc|rbc|hemoglobin|platelet|glucose|hba1c|cholesterol|lipid|thyroid|tsh|pdf|result|abnormal|uploaded)\b/.test(
-      lower,
-    );
-
-  if (hasSymptomWords && hasReportWords) {
-    return [
-      'Understanding your request...',
-      hasFile ? 'Uploading and reading medical report...' : 'Reviewing medical report...',
-      'Analyzing symptoms...',
-      'Connecting symptom and report findings...',
-      'Preparing your response...',
-    ];
+function formatCopyText(message: AssistantMessage): string {
+  const output = message.structuredOutput ?? {};
+  const summary = asString(output.summary) ?? message.content;
+  const keyPoints = asStringList(output.keyPoints);
+  const nextSteps = asStringList(output.nextSteps);
+  const disclaimer = asString(output.disclaimer);
+  const parts = [summary];
+  if (keyPoints.length > 0) {
+    parts.push(`Key points:\n${keyPoints.map((item) => `- ${item}`).join('\n')}`);
   }
-  if (hasReportWords) {
-    return [
-      'Understanding your request...',
-      hasFile ? 'Uploading medical report...' : 'Reviewing medical report...',
-      'Checking extracted values and reference ranges...',
-      'Preparing your response...',
-    ];
+  if (nextSteps.length > 0) {
+    parts.push(`Suggested next steps:\n${nextSteps.map((item) => `- ${item}`).join('\n')}`);
   }
-  if (hasSymptomWords) {
-    return [
-      'Understanding your request...',
-      'Analyzing symptoms...',
-      'Preparing your response...',
-    ];
+  if (disclaimer) {
+    parts.push(disclaimer);
   }
-  return ['Understanding your request...', 'Preparing your response...'];
+  return parts.join('\n\n');
 }
 
 function ExtractedMetricsTable({
@@ -415,12 +409,16 @@ function AssistantMessageBubble({
   previousUserMessage,
   isSending,
   onRetryWithConsent,
+  onRegenerate,
 }: {
   message: AssistantMessage;
-  previousUserMessage?: string;
+  previousUserMessage?: AssistantMessage;
   isSending: boolean;
-  onRetryWithConsent: (text: string) => void;
+  onRetryWithConsent: (text: string, reportId?: string) => void;
+  onRegenerate: (text: string, withConsent: boolean, reportId?: string) => void;
 }) {
+  const [copied, setCopied] = useState(false);
+
   const output = message.structuredOutput ?? {};
   const responseType = asString(output.responseType) ?? 'ASSISTANT_MESSAGE';
   const urgencyLevel = asString(output.urgencyLevel);
@@ -454,6 +452,21 @@ function AssistantMessageBubble({
   const showDisclaimerLine =
     disclaimer && responseType !== 'GREETING' && responseType !== 'CONSENT_REQUIRED';
 
+  const prevUserText = previousUserMessage?.content;
+  const prevReportId =
+    asString(previousUserMessage?.structuredOutput?.reportId) ??
+    asAttachedReport(previousUserMessage?.structuredOutput)?.reportId;
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(formatCopyText(message));
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard API unavailable in non-secure context; fail silently
+    }
+  };
+
   return (
     <div className="flex gap-3">
       <div
@@ -470,7 +483,7 @@ function AssistantMessageBubble({
         {isEmergency ? <ShieldAlert className="h-4 w-4" /> : <Bot className="h-4 w-4" />}
       </div>
 
-      <div className="min-w-0 flex-1 max-w-[90%] space-y-1.5">
+      <div className="min-w-0 flex-1 space-y-1.5">
         <div
           className={cn(
             'rounded-2xl rounded-tl-sm border px-4 py-3.5 shadow-soft',
@@ -509,19 +522,19 @@ function AssistantMessageBubble({
           <p className="whitespace-pre-wrap text-sm leading-relaxed text-navy-900">{summary}</p>
 
           {responseType === 'AI_UNAVAILABLE' && (
-  <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50/70 p-3">
-    <p className="text-xs font-semibold text-amber-950">
-      Why no AI response was produced
-    </p>
-    <p className="mt-1 text-xs text-amber-900">
-      {failureReason || 'The AI provider could not produce a response. No AI-generated clinical guidance was produced.'}
-    </p>
-    <p className="mt-2 text-[11px] text-amber-800">
-      This is different from declining AI consent or disabling a capability. Local emergency screening still ran.
-    </p>
-  </div>
-)}
-          {isConsentRequired && previousUserMessage && (
+            <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50/70 p-3">
+              <p className="text-xs font-semibold text-amber-950">Why no AI response was produced</p>
+              <p className="mt-1 text-xs text-amber-900">
+                {failureReason ||
+                  'The AI provider could not produce a response. No AI-generated clinical guidance was produced.'}
+              </p>
+              <p className="mt-2 text-[11px] text-amber-800">
+                This is different from declining AI consent or disabling a capability. Local emergency screening still ran.
+              </p>
+            </div>
+          )}
+
+          {isConsentRequired && prevUserText && (
             <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-teal-200 bg-teal-50/60 p-3">
               <p className="flex-1 text-xs text-navy-800">
                 No message was sent to an AI model. Give one-time consent to analyze this message with AI:
@@ -530,10 +543,10 @@ function AssistantMessageBubble({
                 size="sm"
                 variant="secondary"
                 disabled={isSending}
-                onClick={() => onRetryWithConsent(previousUserMessage)}
+                onClick={() => onRetryWithConsent(prevUserText, prevReportId)}
               >
                 <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                Allow AI & Retry
+                Allow AI &amp; Retry
               </Button>
             </div>
           )}
@@ -622,7 +635,7 @@ function AssistantMessageBubble({
           {limitations.length > 0 && responseType !== 'GREETING' && (
             <details className="mt-2.5 text-[11px] text-muted-foreground">
               <summary className="cursor-pointer font-medium hover:text-navy-800">
-                Limitations & safety notes
+                Limitations &amp; safety notes
               </summary>
               <ul className="mt-1 list-disc space-y-0.5 pl-4">
                 {limitations.map((item, idx) => (
@@ -638,7 +651,42 @@ function AssistantMessageBubble({
             </p>
           )}
         </div>
-        <p className="px-1 text-[10px] text-muted-foreground">{formatDateTime(message.createdAt)}</p>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <span className="text-[10px] text-muted-foreground">{formatDateTime(message.createdAt)}</span>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => void handleCopy()}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-slate-100 hover:text-navy-900"
+              aria-label="Copy assistant response"
+            >
+              {copied ? (
+                <>
+                  <Check className="h-3 w-3 text-emerald-600" aria-hidden="true" />
+                  <span className="text-emerald-700">Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3 w-3" aria-hidden="true" />
+                  <span>Copy</span>
+                </>
+              )}
+            </button>
+            {prevUserText && (
+              <button
+                type="button"
+                disabled={isSending}
+                onClick={() => onRegenerate(prevUserText, aiUsed, prevReportId)}
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-slate-100 hover:text-navy-900 disabled:pointer-events-none disabled:opacity-50"
+                aria-label="Regenerate response"
+              >
+                <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                <span>Regenerate</span>
+              </button>
+            )}
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -686,33 +734,81 @@ function ConversationItem({
   conversation,
   selected,
   onSelect,
+  onDelete,
 }: {
   conversation: AssistantConversation;
   selected: boolean;
   onSelect: () => void;
+  onDelete: () => void;
 }) {
   return (
-    <button
-      type="button"
-      onClick={onSelect}
+    <div
       className={cn(
-        'group w-full rounded-xl px-3 py-2.5 text-left transition-colors',
+        'group flex items-center gap-1.5 rounded-xl px-2.5 py-2 transition-colors',
         selected
           ? 'bg-teal-50 text-teal-900 ring-1 ring-teal-200'
           : 'text-navy-800 hover:bg-slate-100',
       )}
     >
-      <p className="truncate text-xs font-medium">{conversation.title || 'New health chat'}</p>
-      {(conversation.lastMessageAt || conversation.updatedAt) && (
-        <p className="mt-0.5 truncate text-[10px] text-muted-foreground">
-          {formatDateTime(conversation.lastMessageAt || conversation.updatedAt)}
-        </p>
-      )}
-    </button>
+      <button
+        type="button"
+        onClick={onSelect}
+        className="min-w-0 flex-1 text-left"
+      >
+        <p className="truncate text-xs font-medium">{conversation.title || 'New health chat'}</p>
+        {(conversation.lastMessageAt || conversation.updatedAt) && (
+          <p className="mt-0.5 truncate text-[10px] text-muted-foreground">
+            {formatDateTime(conversation.lastMessageAt || conversation.updatedAt)}
+          </p>
+        )}
+      </button>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onDelete();
+        }}
+        className="shrink-0 rounded-lg p-1.5 text-muted-foreground opacity-70 transition-colors hover:bg-red-50 hover:text-red-700 group-hover:opacity-100"
+        aria-label={`Delete conversation ${conversation.title || 'New health chat'}`}
+        title="Delete chat"
+      >
+        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
+    </div>
   );
 }
 
+function parseTimestampMs(value?: string | null): number | null {
+  if (!value) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function sortMessagesChronologically(items: AssistantMessage[]): AssistantMessage[] {
+  if (items.length <= 1) return items;
+  return items
+    .map((message, index) => ({ message, index }))
+    .sort((a, b) => {
+      const ta = parseTimestampMs(a.message.createdAt);
+      const tb = parseTimestampMs(b.message.createdAt);
+      if (ta === null && tb !== null) return 1;
+      if (ta !== null && tb === null) return -1;
+      if (ta !== null && tb !== null && ta !== tb) return ta - tb;
+      // Preserve backend turn ordering when both messages are tied to distinct runs.
+      if (a.message.runId && b.message.runId && a.message.runId !== b.message.runId) {
+        return a.index - b.index;
+      }
+      const roleA = a.message.role === 'USER' ? 0 : 1;
+      const roleB = b.message.role === 'USER' ? 0 : 1;
+      if (roleA !== roleB) return roleA - roleB;
+      return a.index - b.index;
+    })
+    .map((entry) => entry.message);
+}
+
 export function MultiAgentAssistantPage() {
+  const { openNavigation } = usePortalNavigation();
+
   const {
     data: status,
     isLoading: statusLoading,
@@ -727,12 +823,17 @@ export function MultiAgentAssistantPage() {
     isLoading: conversationsLoading,
     error: conversationsError,
     refetch: refetchConversations,
+    setData: setConversations,
   } = useApiQuery(() => assistantService.listConversations(), [], assistantEnabled);
 
   const [selectedConversationId, setSelectedConversationId] = useState<string | null>(null);
   const [creatingConversation, setCreatingConversation] = useState(false);
-  const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historySearch, setHistorySearch] = useState('');
+  const [conversationToDelete, setConversationToDelete] = useState<AssistantConversation | null>(null);
+  const [deletingConversation, setDeletingConversation] = useState(false);
+
+  const [workflowOpen, setWorkflowOpen] = useState(false);
 
   const {
     data: messages,
@@ -768,19 +869,42 @@ export function MultiAgentAssistantPage() {
   const [symptomDraft, setSymptomDraft] = useState<SymptomDraft>(EMPTY_SYMPTOM_DRAFT);
 
   const [isSending, setIsSending] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [optimisticUserMsg, setOptimisticUserMsg] = useState<PendingOptimisticUserMessage | null>(null);
-  const [activitySteps, setActivitySteps] = useState<string[]>([]);
-  const [activityIndex, setActivityIndex] = useState(0);
 
+  const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const [workflowSnapshot, setWorkflowSnapshot] = useState<WorkflowSnapshot | null>(null);
+  const [workflowLoading, setWorkflowLoading] = useState(false);
+  const [workflowError, setWorkflowError] = useState<string | null>(null);
+  const [workflowLiveConnected, setWorkflowLiveConnected] = useState(false);
+  const [workflowRefreshToken, setWorkflowRefreshToken] = useState(0);
+
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const shouldAutoScrollRef = useRef(true);
+  const lastScrolledConversationRef = useRef<string | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const selectedConversationIdRef = useRef<string | null>(selectedConversationId);
+  const activeSendControllerRef = useRef<AbortController | null>(null);
+  const previousRunIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    selectedConversationIdRef.current = selectedConversationId;
+  }, [selectedConversationId]);
 
   const selectedConversation = useMemo(
     () => (conversations ?? []).find((c) => c.id === selectedConversationId) ?? null,
     [conversations, selectedConversationId],
   );
+
+  const filteredConversations = useMemo(() => {
+    const query = historySearch.trim().toLowerCase();
+    const list = conversations ?? [];
+    if (!query) return list;
+    return list.filter((c) => (c.title || 'New health chat').toLowerCase().includes(query));
+  }, [conversations, historySearch]);
 
   useEffect(() => {
     if (!selectedConversationId && (conversations ?? []).length > 0) {
@@ -788,19 +912,146 @@ export function MultiAgentAssistantPage() {
     }
   }, [conversations, selectedConversationId]);
 
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages, optimisticUserMsg, isSending]);
+  const handleMessagesScroll = useCallback(() => {
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    shouldAutoScrollRef.current = distanceFromBottom < 120;
+  }, []);
 
-  // Subtle step-by-step agent activity visualization while a request is in flight.
   useEffect(() => {
-    if (!isSending || activitySteps.length <= 1) return;
-    setActivityIndex(0);
-    const timer = window.setInterval(() => {
-      setActivityIndex((idx) => (idx < activitySteps.length - 1 ? idx + 1 : idx));
-    }, 1100);
-    return () => window.clearInterval(timer);
-  }, [isSending, activitySteps]);
+    const conversationChanged = lastScrolledConversationRef.current !== selectedConversationId;
+    if (conversationChanged) {
+      lastScrolledConversationRef.current = selectedConversationId;
+      shouldAutoScrollRef.current = true;
+      messagesEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
+      return;
+    }
+    if (optimisticUserMsg) {
+      shouldAutoScrollRef.current = true;
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      return;
+    }
+    if (shouldAutoScrollRef.current) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [selectedConversationId, messages, optimisticUserMsg, isSending]);
+
+  // Close history drawer or mobile workflow overlay on Escape
+  useEffect(() => {
+    if (!historyOpen && !workflowOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        if (historyOpen) setHistoryOpen(false);
+        else if (workflowOpen && window.innerWidth < 1024) setWorkflowOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [historyOpen, workflowOpen]);
+
+  // Subscribe to real-time backend workflow updates via SSE, with polling fallback if stream is unavailable.
+  useEffect(() => {
+    if (!assistantEnabled || !selectedConversationId) {
+      setWorkflowSnapshot(null);
+      setWorkflowError(null);
+      setWorkflowLoading(false);
+      setWorkflowLiveConnected(false);
+      return;
+    }
+
+    let cancelled = false;
+    let pollTimer: number | undefined;
+    let inFlight = false;
+    const conversationAtStart = selectedConversationId;
+
+    const loadSnapshot = async () => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      try {
+        const snapshot =
+          activeRunId && !isSending
+            ? await assistantService.getRunWorkflow(activeRunId)
+            : await assistantService.getConversationWorkflow(conversationAtStart);
+        if (
+          cancelled ||
+          selectedConversationIdRef.current !== conversationAtStart ||
+          (snapshot.conversationId && snapshot.conversationId !== conversationAtStart) ||
+          (isSending &&
+            previousRunIdRef.current &&
+            snapshot.runId === previousRunIdRef.current)
+        ) {
+          return;
+        }
+        setWorkflowSnapshot(snapshot);
+        setWorkflowError(null);
+        const shouldContinuePoll = isSending || snapshot.live || snapshot.runStatus === 'RUNNING';
+        if (!shouldContinuePoll && pollTimer !== undefined) {
+          window.clearInterval(pollTimer);
+          pollTimer = undefined;
+        }
+      } catch (err) {
+        if (cancelled) return;
+        setWorkflowError((err as ApiError).message || 'Could not load workflow details.');
+      } finally {
+        inFlight = false;
+        if (!cancelled) setWorkflowLoading(false);
+      }
+    };
+
+    const startPollingFallback = () => {
+      if (cancelled || pollTimer !== undefined) return;
+      void loadSnapshot();
+      pollTimer = window.setInterval(() => void loadSnapshot(), 800);
+    };
+
+    setWorkflowLoading(true);
+    void loadSnapshot();
+
+    const closeStream = assistantService.streamConversationWorkflow(conversationAtStart, {
+      onSnapshot: (snapshot) => {
+        if (
+          cancelled ||
+          selectedConversationIdRef.current !== conversationAtStart ||
+          (snapshot.conversationId && snapshot.conversationId !== conversationAtStart) ||
+          (isSending &&
+            previousRunIdRef.current &&
+            snapshot.runId === previousRunIdRef.current)
+        ) {
+          return;
+        }
+        setWorkflowLiveConnected(true);
+        setWorkflowSnapshot(snapshot);
+        setWorkflowError(null);
+        setWorkflowLoading(false);
+        if (pollTimer !== undefined) {
+          window.clearInterval(pollTimer);
+          pollTimer = undefined;
+        }
+      },
+      onError: () => {
+        if (cancelled) return;
+        setWorkflowLiveConnected(false);
+        if (isSending) {
+          startPollingFallback();
+        }
+      },
+      onClose: () => {
+        if (cancelled) return;
+        setWorkflowLiveConnected(false);
+        if (isSending) {
+          startPollingFallback();
+        }
+      },
+    });
+
+    return () => {
+      cancelled = true;
+      setWorkflowLiveConnected(false);
+      closeStream();
+      if (pollTimer !== undefined) window.clearInterval(pollTimer);
+    };
+  }, [assistantEnabled, selectedConversationId, activeRunId, isSending, workflowRefreshToken]);
 
   const overLimit = draft.length > MAX_MESSAGE_CHARS;
   const symptomDetailsAttached = hasAnySymptomDraftValue(symptomDraft);
@@ -845,15 +1096,40 @@ export function MultiAgentAssistantPage() {
     setFileError(null);
     try {
       const conversation = await assistantService.createConversation('New health chat');
+      setActiveRunId(null);
+      setWorkflowSnapshot(null);
       setSelectedConversationId(conversation.id);
       resetComposer();
-      setMobileHistoryOpen(false);
+      setHistoryOpen(false);
       await refetchConversations();
       composerRef.current?.focus();
     } catch (err) {
       setSendError((err as ApiError).message || 'Could not start a new conversation.');
     } finally {
       setCreatingConversation(false);
+    }
+  };
+
+  const handleConfirmDeleteConversation = async () => {
+    if (!conversationToDelete) return;
+    setDeletingConversation(true);
+    try {
+      const deletedId = conversationToDelete.id;
+      await assistantService.deleteConversation(deletedId);
+      setConversationToDelete(null);
+      const remaining = (conversations ?? []).filter((c) => c.id !== deletedId);
+      setConversations(remaining);
+      if (selectedConversationIdRef.current === deletedId) {
+        setActiveRunId(null);
+        setWorkflowSnapshot(null);
+        setSelectedConversationId(remaining[0]?.id ?? null);
+      }
+      await refetchConversations();
+    } catch (err) {
+      setSendError((err as ApiError).message || 'Could not delete conversation.');
+      setConversationToDelete(null);
+    } finally {
+      setDeletingConversation(false);
     }
   };
 
@@ -870,7 +1146,11 @@ export function MultiAgentAssistantPage() {
     }
   };
 
-  const sendPayload = async (options?: { overrideText?: string; forceConsent?: boolean }) => {
+  const sendPayload = async (options?: {
+    overrideText?: string;
+    forceConsent?: boolean;
+    reportId?: string;
+  }) => {
     const text = (options?.overrideText ?? draft).trim();
     const fileToSend = options?.overrideText ? null : attachedFile;
     const useConsent = options?.forceConsent ?? consentGranted;
@@ -880,7 +1160,9 @@ export function MultiAgentAssistantPage() {
       return;
     }
     if (text.length > MAX_MESSAGE_CHARS) {
-      setSendError(`Message is too long (${text.length.toLocaleString()} / ${MAX_MESSAGE_CHARS.toLocaleString()} characters).`);
+      setSendError(
+        `Message is too long (${text.length.toLocaleString()} / ${MAX_MESSAGE_CHARS.toLocaleString()} characters).`,
+      );
       return;
     }
 
@@ -890,10 +1172,19 @@ export function MultiAgentAssistantPage() {
     const displayMessage =
       text || (fileToSend ? `Please review my uploaded medical report (${fileToSend.name}).` : '');
 
+    const abortController = new AbortController();
+    activeSendControllerRef.current = abortController;
+
+    // Reset previous run statuses so all 6 agent cards start clean for this request.
+    previousRunIdRef.current = workflowSnapshot?.runId ?? activeRunId ?? null;
+    setActiveRunId(null);
+    setWorkflowSnapshot(null);
+    setWorkflowError(null);
+
     setSendError(null);
     setFileError(null);
     setUploadProgress(0);
-    setActivitySteps(buildActivitySteps(displayMessage, Boolean(fileToSend)));
+    setIsCancelling(false);
     setOptimisticUserMsg({
       id: `pending-${Date.now()}`,
       content: displayMessage,
@@ -905,8 +1196,9 @@ export function MultiAgentAssistantPage() {
 
     try {
       const locale = typeof navigator !== 'undefined' ? navigator.language.slice(0, 16) : undefined;
+      let responseRunId: string | null = null;
       if (fileToSend) {
-        await assistantService.uploadReportAndMessage(
+        const response = await assistantService.uploadReportAndMessage(
           conversationId,
           {
             file: fileToSend,
@@ -915,37 +1207,89 @@ export function MultiAgentAssistantPage() {
             locale,
           },
           (percent) => setUploadProgress(percent),
+          abortController.signal,
         );
+        responseRunId = response.runId ?? null;
       } else {
         const payload: AssistantSendMessageRequest = {
           message: text,
           aiConsentGranted: useConsent,
           locale,
+          reportId: options?.reportId,
         };
         if (!options?.overrideText && symptomDetailsAttached) {
           payload.symptomContext = buildSymptomContext(symptomDraft);
         }
-        await assistantService.sendMessage(conversationId, payload);
+        const response = await assistantService.sendMessage(
+          conversationId,
+          payload,
+          abortController.signal,
+        );
+        responseRunId = response.runId ?? null;
+      }
+      const stillViewingConversation = selectedConversationIdRef.current === conversationId;
+      if (responseRunId && stillViewingConversation) {
+        setActiveRunId(responseRunId);
+      }
+      if (stillViewingConversation) {
+        setWorkflowRefreshToken((token) => token + 1);
       }
 
       if (!options?.overrideText) {
         resetComposer();
       }
-      await Promise.all([refetchMessages(), refetchConversations(), refetchConversationReports()]);
+      if (stillViewingConversation) {
+        await Promise.all([refetchMessages(), refetchConversations(), refetchConversationReports()]);
+      } else {
+        await refetchConversations();
+      }
     } catch (err) {
+      const stillViewingConversation = selectedConversationIdRef.current === conversationId;
       const apiErr = err as ApiError;
-      setSendError(
-        apiErr.isServiceUnavailable
-          ? 'The MediBridge Health Assistant is temporarily unavailable. Please verify the backend is running and try again.'
-          : apiErr.message || 'Could not process your request. Please try again.',
-      );
+      const wasAborted = abortController.signal.aborted || apiErr.status === 499;
+      if (stillViewingConversation) {
+        if (wasAborted) {
+          setSendError('Assistant run was cancelled.');
+          setWorkflowRefreshToken((token) => token + 1);
+          await refetchMessages();
+        } else {
+          setActiveRunId(null);
+          setWorkflowRefreshToken((token) => token + 1);
+          setSendError(
+            apiErr.isServiceUnavailable
+              ? 'The MediBridge Health Assistant is temporarily unavailable. Please verify the backend is running and try again.'
+              : apiErr.message || 'Could not process your request. Please try again.',
+          );
+        }
+      }
     } finally {
+      if (activeSendControllerRef.current === abortController) {
+        activeSendControllerRef.current = null;
+      }
+      previousRunIdRef.current = null;
       setIsSending(false);
+      setIsCancelling(false);
       setOptimisticUserMsg(null);
       setUploadProgress(0);
       composerRef.current?.focus();
     }
   };
+
+  const handleCancelActiveRun = useCallback(async () => {
+    if (!isSending || isCancelling) return;
+    setIsCancelling(true);
+    const convId = selectedConversationIdRef.current;
+    try {
+      if (convId) {
+        const snapshot = await assistantService.cancelActiveRun(convId);
+        setWorkflowSnapshot(snapshot);
+      }
+    } catch {
+      // Even if run already completed or isn't cancellable, abort client request cleanly.
+    } finally {
+      activeSendControllerRef.current?.abort();
+    }
+  }, [isSending, isCancelling]);
 
   const handleComposerKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && !event.shiftKey) {
@@ -977,202 +1321,270 @@ export function MultiAgentAssistantPage() {
     setSymptomDraft((current) => ({ ...current, [key]: value }));
   };
 
-  const renderedMessages = messages ?? [];
-  const hasMessages = renderedMessages.length > 0 || Boolean(optimisticUserMsg);
-
-  const renderSidebarContent = (onSelectClose?: () => void) => (
-    <div className="flex h-full flex-col">
-      <div className="p-3">
-        <Button
-          variant="secondary"
-          size="sm"
-          className="w-full justify-start gap-2"
-          onClick={() => void handleNewChat()}
-          disabled={creatingConversation}
-        >
-          {creatingConversation ? (
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          ) : (
-            <Plus className="h-4 w-4" aria-hidden="true" />
-          )}
-          New chat
-        </Button>
-      </div>
-
-      <div className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-        Recent chats
-      </div>
-
-      <div className="flex-1 overflow-y-auto px-2 pb-3">
-        <ServiceState
-          isLoading={conversationsLoading}
-          error={conversationsError}
-          isEmpty={(conversations ?? []).length === 0}
-          emptyIcon={MessageSquarePlus}
-          emptyTitle="No chats yet"
-          emptyDescription="Start a conversation below."
-          onRetry={() => void refetchConversations()}
-          loadingRows={2}
-        >
-          <div className="space-y-1">
-            {(conversations ?? []).map((conversation) => (
-              <ConversationItem
-                key={conversation.id}
-                conversation={conversation}
-                selected={conversation.id === selectedConversationId}
-                onSelect={() => {
-                  setSelectedConversationId(conversation.id);
-                  setSendError(null);
-                  resetComposer();
-                  onSelectClose?.();
-                }}
-              />
-            ))}
-          </div>
-        </ServiceState>
-      </div>
-
-      {(conversationReports ?? []).length > 0 && (
-        <div className="border-t border-border/70 p-3">
-          <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-            Reports in this chat
-          </p>
-          <div className="space-y-1.5">
-            {(conversationReports as AssistantConversationReport[]).slice(0, 4).map((rep) => (
-              <div
-                key={rep.reportId}
-                className="flex items-center gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] text-navy-800"
-              >
-                <FileText className="h-3.5 w-3.5 shrink-0 text-teal-600" aria-hidden="true" />
-                <span className="truncate flex-1" title={rep.fileName}>
-                  {rep.fileName}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
+  const renderedMessages = useMemo(
+    () => sortMessagesChronologically(messages ?? []),
+    [messages],
   );
+  const hasMessages = renderedMessages.length > 0 || Boolean(optimisticUserMsg);
+  const runningAgentNames = (workflowSnapshot?.agents ?? [])
+    .filter((agent) => agent.status === 'RUNNING')
+    .map((agent) => agent.displayName);
+
+  const isRunInFlight = isSending || workflowSnapshot?.live === true || workflowSnapshot?.runStatus === 'RUNNING';
 
   return (
-    <div className="flex h-[calc(100vh-8rem)] min-h-[600px] flex-col">
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-white">
       <ServiceState
         isLoading={statusLoading}
         error={statusError}
         onRetry={() => void refetchStatus()}
-        loadingRows={2}
+        loadingRows={3}
       >
         {status && !status.enabled && (
-          <Card className="border-amber-200 bg-amber-50/40">
-            <CardContent className="py-10">
-              <div className="mx-auto max-w-xl text-center">
-                <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-amber-800">
-                  <ShieldAlert className="h-6 w-6" aria-hidden="true" />
-                </div>
-                <h2 className="text-lg font-semibold text-navy-900">Health Assistant is not enabled</h2>
-                <p className="mt-2 text-sm text-navy-800">{status.featureMessage}</p>
-                <p className="mt-2 text-xs text-muted-foreground">
-                  Set <code>ASSISTANT_ENABLED=true</code> in the backend environment to activate the unified Health Assistant.
-                  Your reports, appointments, and profile remain accessible.
-                </p>
-              </div>
-            </CardContent>
-          </Card>
+          <div className="flex h-full flex-col">
+            <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border bg-white px-4">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-9 w-9 md:hidden"
+                onClick={openNavigation}
+                aria-label="Open dashboard navigation"
+              >
+                <Menu className="h-5 w-5 text-navy-800" aria-hidden="true" />
+              </Button>
+              <h1 className="text-sm font-semibold text-navy-900">Health Assistant</h1>
+            </header>
+            <div className="flex flex-1 items-center justify-center p-6">
+              <Card className="max-w-xl border-amber-200 bg-amber-50/40">
+                <CardContent className="py-10 text-center">
+                  <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-amber-800">
+                    <ShieldAlert className="h-6 w-6" aria-hidden="true" />
+                  </div>
+                  <h2 className="text-lg font-semibold text-navy-900">Health Assistant is not enabled</h2>
+                  <p className="mt-2 text-sm text-navy-800">{status.featureMessage}</p>
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    Set <code>ASSISTANT_ENABLED=true</code> in the backend environment to activate the unified Health Assistant.
+                  </p>
+                </CardContent>
+              </Card>
+            </div>
+          </div>
         )}
 
         {status && status.enabled && (
-          <div className="flex flex-1 overflow-hidden rounded-2xl border border-border bg-white shadow-soft">
-            {/* Desktop collapsible conversation sidebar */}
-            {sidebarOpen && (
-              <aside className="hidden w-64 shrink-0 border-r border-border/80 bg-slate-50/60 lg:flex lg:flex-col">
-                {renderSidebarContent()}
-              </aside>
+          <div className="relative flex h-full min-h-0 w-full flex-1 overflow-hidden">
+            {/* Independent Left-Side Overlay Drawer: Previous Chat History */}
+            {historyOpen && (
+              <div
+                className="fixed inset-0 z-50 flex"
+                role="dialog"
+                aria-modal="true"
+                aria-label="Previous chat history"
+              >
+                <button
+                  type="button"
+                  className="fixed inset-0 bg-navy-950/45 backdrop-blur-[2px] transition-opacity"
+                  aria-label="Close chat history"
+                  onClick={() => setHistoryOpen(false)}
+                />
+                <aside className="relative z-10 flex h-full min-h-0 w-80 max-w-[85vw] flex-col border-r border-border bg-white shadow-elevated">
+                  <div className="flex h-14 shrink-0 items-center justify-between border-b border-border px-4">
+                    <div className="flex items-center gap-2">
+                      <History className="h-4 w-4 text-teal-700" aria-hidden="true" />
+                      <h2 className="text-sm font-semibold text-navy-900">Previous Chats</h2>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setHistoryOpen(false)}
+                      className="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-slate-100 hover:text-navy-900"
+                      aria-label="Close chat history"
+                    >
+                      <X className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  <div className="space-y-2.5 border-b border-border/70 p-3">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      className="w-full justify-start gap-2"
+                      onClick={() => void handleNewChat()}
+                      disabled={creatingConversation}
+                    >
+                      {creatingConversation ? (
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Plus className="h-4 w-4" aria-hidden="true" />
+                      )}
+                      New Chat
+                    </Button>
+
+                    <div className="relative">
+                      <Search
+                        className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                      <Input
+                        value={historySearch}
+                        onChange={(e) => setHistorySearch(e.target.value)}
+                        placeholder="Search conversations..."
+                        aria-label="Search previous conversations"
+                        className="h-8 pl-8 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2.5">
+                    <ServiceState
+                      isLoading={conversationsLoading}
+                      error={conversationsError}
+                      isEmpty={filteredConversations.length === 0}
+                      emptyIcon={MessageSquarePlus}
+                      emptyTitle={historySearch.trim() ? 'No matching chats' : 'No previous chats'}
+                      emptyDescription={
+                        historySearch.trim()
+                          ? 'Try a different search term.'
+                          : 'Start a conversation to save your history here.'
+                      }
+                      onRetry={() => void refetchConversations()}
+                      loadingRows={2}
+                    >
+                      <div className="space-y-1">
+                        {filteredConversations.map((conversation) => (
+                          <ConversationItem
+                            key={conversation.id}
+                            conversation={conversation}
+                            selected={conversation.id === selectedConversationId}
+                            onSelect={() => {
+                              setActiveRunId(null);
+                              setWorkflowSnapshot(null);
+                              setSelectedConversationId(conversation.id);
+                              setSendError(null);
+                              resetComposer();
+                              setHistoryOpen(false);
+                            }}
+                            onDelete={() => setConversationToDelete(conversation)}
+                          />
+                        ))}
+                      </div>
+                    </ServiceState>
+                  </div>
+
+                  {(conversationReports ?? []).length > 0 && (
+                    <div className="shrink-0 border-t border-border/70 bg-slate-50/60 p-3">
+                      <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        Reports in active chat
+                      </p>
+                      <div className="space-y-1">
+                        {(conversationReports as AssistantConversationReport[]).slice(0, 4).map((rep) => (
+                          <div
+                            key={rep.reportId}
+                            className="flex items-center gap-2 rounded-lg border border-border/60 bg-white px-2.5 py-1.5 text-[11px] text-navy-800"
+                          >
+                            <FileText className="h-3.5 w-3.5 shrink-0 text-teal-600" aria-hidden="true" />
+                            <span className="flex-1 truncate" title={rep.fileName}>
+                              {rep.fileName}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </aside>
+              </div>
             )}
 
-            {/* Mobile conversation history dialog */}
-            <Dialog open={mobileHistoryOpen} onOpenChange={setMobileHistoryOpen}>
-              <DialogContent className="max-w-xs p-0">
-                <DialogHeader className="border-b border-border px-4 py-3">
-                  <DialogTitle className="text-sm">Conversation history</DialogTitle>
-                  <DialogDescription className="text-xs">
-                    Switch between your private Health Assistant chats.
-                  </DialogDescription>
-                </DialogHeader>
-                <div className="max-h-[65vh]">{renderSidebarContent(() => setMobileHistoryOpen(false))}</div>
-              </DialogContent>
-            </Dialog>
-
-            {/* Main unified chatbot surface */}
+            {/* Main full-width chat workspace */}
             <div
-              className="relative flex min-w-0 flex-1 flex-col bg-slate-50/30"
+              className="relative flex min-w-0 flex-1 flex-col bg-slate-50/40"
               onDragOver={handleDragOver}
               onDragLeave={handleDragLeave}
               onDrop={handleDrop}
             >
               {isDragging && (
-                <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-teal-500 bg-teal-50/90 text-teal-900">
+                <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center border-2 border-dashed border-teal-500 bg-teal-50/90 text-teal-900">
                   <UploadCloud className="h-10 w-10 text-teal-600" aria-hidden="true" />
                   <p className="mt-2 text-sm font-semibold">Drop your medical report PDF here</p>
                   <p className="text-xs text-teal-700">PDF only, up to 15 MB</p>
                 </div>
               )}
 
-              {/* Compact chat header */}
-              <header className="flex items-center justify-between gap-2 border-b border-border/80 bg-white px-4 py-2.5">
-                <div className="flex min-w-0 items-center gap-2.5">
+              {/* Full-screen workspace top bar */}
+              <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border/80 bg-white px-3 sm:px-5">
+                <div className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
                   <Button
+                    type="button"
                     variant="ghost"
                     size="icon"
-                    className="hidden h-8 w-8 lg:inline-flex"
-                    onClick={() => setSidebarOpen((open) => !open)}
-                    title={sidebarOpen ? 'Hide chat history' : 'Show chat history'}
-                    aria-label={sidebarOpen ? 'Hide chat history' : 'Show chat history'}
+                    className="h-9 w-9 shrink-0 text-navy-800 hover:bg-slate-100 md:hidden"
+                    onClick={openNavigation}
+                    aria-label="Open navigation menu"
+                    title="Open navigation menu"
                   >
-                    <History className="h-4 w-4 text-navy-700" aria-hidden="true" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-8 w-8 lg:hidden"
-                    onClick={() => setMobileHistoryOpen(true)}
-                    aria-label="Open chat history"
-                  >
-                    <History className="h-4 w-4 text-navy-700" aria-hidden="true" />
+                    <Menu className="h-5 w-5" aria-hidden="true" />
                   </Button>
 
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-teal-600 to-navy-800 text-white">
-                    <Bot className="h-4 w-4" aria-hidden="true" />
-                  </div>
-                  <div className="min-w-0">
-                    <h1 className="truncate text-sm font-semibold text-navy-900">
-                      {selectedConversation?.title && selectedConversation.title !== 'New health chat'
-                        ? selectedConversation.title
-                        : 'Health Assistant'}
-                    </h1>
-                    <p className="truncate text-[11px] text-muted-foreground">
-                      Symptoms, lab reports & health questions in one chat
-                    </p>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <div className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-teal-600 to-navy-800 text-white sm:flex">
+                      <Bot className="h-4 w-4" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <h1 className="truncate text-sm font-semibold text-navy-900 sm:text-base">
+                          Health Assistant
+                        </h1>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="h-7 w-7 shrink-0 text-navy-700 hover:bg-teal-50 hover:text-teal-700"
+                          onClick={() => {
+                            setHistoryOpen(true);
+                            void refetchConversations();
+                          }}
+                          aria-label="Open previous chats"
+                          title="Previous chats"
+                        >
+                          <History className="h-4 w-4" aria-hidden="true" />
+                        </Button>
+                      </div>
+                      <p className="hidden truncate text-[11px] text-muted-foreground sm:block">
+                        {selectedConversation?.title && selectedConversation.title !== 'New health chat'
+                          ? selectedConversation.title
+                          : 'Symptoms, lab reports & health guidance'}
+                      </p>
+                    </div>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
                   <Button
+                    type="button"
                     variant="ghost"
                     size="sm"
-                    className="lg:hidden"
+                    className="h-8 gap-1.5 px-2.5 text-xs text-navy-700 hover:bg-slate-100"
                     onClick={() => void handleNewChat()}
-                    disabled={creatingConversation}
+                    disabled={creatingConversation || isSending}
                   >
-                    <Plus className="h-4 w-4" aria-hidden="true" />
-                    <span className="hidden sm:inline">New</span>
+                    {creatingConversation ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    <span className="hidden md:inline">New Chat</span>
                   </Button>
 
                   <Dialog>
                     <DialogTrigger asChild>
-                      <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-navy-900">
-                        <Info className="h-4 w-4" aria-hidden="true" />
-                        <span className="hidden sm:inline">Safety</span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 gap-1.5 px-2 text-xs text-muted-foreground hover:text-navy-900"
+                      >
+                        <Info className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span className="hidden md:inline">Safety</span>
                       </Button>
                     </DialogTrigger>
                     <DialogContent className="max-w-lg">
@@ -1202,11 +1614,40 @@ export function MultiAgentAssistantPage() {
                       </div>
                     </DialogContent>
                   </Dialog>
+
+                  <Button
+                    type="button"
+                    variant={workflowOpen ? 'secondary' : 'outline'}
+                    size="sm"
+                    className={cn(
+                      'h-8 gap-1.5 px-2.5 text-xs',
+                      !workflowOpen && 'border-teal-200 bg-teal-50/50 text-teal-800 hover:bg-teal-50',
+                    )}
+                    onClick={() => setWorkflowOpen((open) => !open)}
+                    aria-pressed={workflowOpen}
+                    aria-label="View Workflow"
+                  >
+                    <Workflow className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">View Workflow</span>
+                    <span className="sm:hidden">Workflow</span>
+                    {isRunInFlight && (
+                      <span
+                        className={cn(
+                          'h-1.5 w-1.5 animate-pulse rounded-full',
+                          workflowOpen ? 'bg-white' : 'bg-teal-600',
+                        )}
+                      />
+                    )}
+                  </Button>
                 </div>
               </header>
 
-              {/* Conversation messages area */}
-              <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+              {/* Independently scrollable messages area */}
+              <div
+                ref={messagesContainerRef}
+                onScroll={handleMessagesScroll}
+                className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8"
+              >
                 {!hasMessages && !messagesLoading ? (
                   <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center text-center">
                     <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-600 to-navy-800 text-white shadow-card">
@@ -1254,23 +1695,33 @@ export function MultiAgentAssistantPage() {
                     onRetry={() => void refetchMessages()}
                     loadingRows={3}
                   >
-                    <div className="mx-auto max-w-3xl space-y-5">
+                    <div className="mx-auto max-w-4xl space-y-5 xl:max-w-5xl">
                       {renderedMessages.map((message, index) => {
                         if (message.role === 'USER') {
                           return <UserMessageBubble key={message.id} message={message} />;
                         }
-                        const previousUser =
-                          index > 0 && renderedMessages[index - 1].role === 'USER'
-                            ? renderedMessages[index - 1].content
-                            : undefined;
+                        let previousUser: AssistantMessage | undefined;
+                        for (let i = index - 1; i >= 0; i--) {
+                          if (renderedMessages[i].role === 'USER') {
+                            previousUser = renderedMessages[i];
+                            break;
+                          }
+                        }
                         return (
                           <AssistantMessageBubble
                             key={message.id}
                             message={message}
                             previousUserMessage={previousUser}
                             isSending={isSending}
-                            onRetryWithConsent={(text) =>
-                              void sendPayload({ overrideText: text, forceConsent: true })
+                            onRetryWithConsent={(text, reportId) =>
+                              void sendPayload({ overrideText: text, forceConsent: true, reportId })
+                            }
+                            onRegenerate={(text, withConsent, reportId) =>
+                              void sendPayload({
+                                overrideText: text,
+                                forceConsent: withConsent || consentGranted,
+                                reportId,
+                              })
                             }
                           />
                         );
@@ -1298,7 +1749,13 @@ export function MultiAgentAssistantPage() {
                           <div className="rounded-2xl rounded-tl-sm border border-border/80 bg-white px-4 py-3 shadow-soft">
                             <div className="flex items-center gap-2.5 text-xs font-medium text-navy-800">
                               <Loader2 className="h-3.5 w-3.5 animate-spin text-teal-600" aria-hidden="true" />
-                              <span>{activitySteps[activityIndex] ?? 'Preparing your response...'}</span>
+                              <span>
+                                {isCancelling
+                                  ? 'Cancelling run…'
+                                  : runningAgentNames.length > 0
+                                    ? `Running: ${runningAgentNames.join(', ')}…`
+                                    : 'Evaluating request…'}
+                              </span>
                             </div>
                             {uploadProgress > 0 && uploadProgress < 100 && (
                               <div className="mt-2 w-48">
@@ -1318,9 +1775,9 @@ export function MultiAgentAssistantPage() {
                 )}
               </div>
 
-              {/* Unified bottom composer */}
-              <div className="border-t border-border/80 bg-white px-4 py-3 sm:px-6">
-                <div className="mx-auto max-w-3xl space-y-2">
+              {/* Fixed bottom message composer */}
+              <div className="shrink-0 border-t border-border/80 bg-white px-4 py-3 sm:px-8">
+                <div className="mx-auto max-w-4xl space-y-2 xl:max-w-5xl">
                   {(sendError || fileError) && (
                     <Alert variant="destructive" className="py-2.5">
                       <AlertTriangle className="h-4 w-4" aria-hidden="true" />
@@ -1329,7 +1786,6 @@ export function MultiAgentAssistantPage() {
                   )}
 
                   <div className="rounded-2xl border border-border bg-white shadow-soft transition-colors focus-within:border-teal-500 focus-within:ring-2 focus-within:ring-teal-500/15">
-                    {/* Attached PDF preview chip */}
                     {(attachedFile || symptomDetailsAttached) && (
                       <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-3 py-2">
                         {attachedFile && (
@@ -1383,7 +1839,7 @@ export function MultiAgentAssistantPage() {
                       }
                       disabled={isSending}
                       aria-label="Message MediBridge Health Assistant"
-                      className="min-h-[58px] max-h-[180px] resize-none border-0 bg-transparent px-4 py-3 text-sm shadow-none focus-visible:ring-0"
+                      className="min-h-[56px] max-h-[180px] resize-none border-0 bg-transparent px-4 py-3 text-sm shadow-none focus-visible:ring-0"
                     />
 
                     <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2.5">
@@ -1421,14 +1877,14 @@ export function MultiAgentAssistantPage() {
                               disabled={isSending}
                             >
                               <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span className="hidden sm:inline">Details</span>
+                              <span className="hidden sm:inline">Symptoms</span>
                             </Button>
                           </DialogTrigger>
                           <DialogContent className="max-h-[85vh] max-w-xl overflow-y-auto">
                             <DialogHeader>
                               <DialogTitle>Optional Symptom Details</DialogTitle>
                               <DialogDescription>
-                                Share extra context (duration, severity, age, warning signs) if you'd like a structured symptom review alongside your message.
+                                Share extra context (duration, severity, age, warning signs) if you&apos;d like a structured symptom review alongside your message.
                               </DialogDescription>
                             </DialogHeader>
                             <div className="grid gap-3 sm:grid-cols-2">
@@ -1549,21 +2005,32 @@ export function MultiAgentAssistantPage() {
                             {draft.length.toLocaleString()}/{MAX_MESSAGE_CHARS.toLocaleString()}
                           </span>
                         )}
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="secondary"
-                          className="h-8 w-8 rounded-full"
-                          onClick={() => void sendPayload()}
-                          disabled={isSending || (draft.trim().length === 0 && !attachedFile) || overLimit}
-                          aria-label="Send message"
-                        >
-                          {isSending ? (
-                            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                          ) : (
+                        {isSending ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-8 gap-1.5 rounded-full border-red-200 bg-red-50 px-3 text-xs text-red-700 hover:bg-red-100"
+                            onClick={() => void handleCancelActiveRun()}
+                            disabled={isCancelling}
+                            aria-label="Stop current run"
+                          >
+                            <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+                            <span>{isCancelling ? 'Stopping' : 'Stop'}</span>
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="secondary"
+                            className="h-8 w-8 rounded-full"
+                            onClick={() => void sendPayload()}
+                            disabled={(draft.trim().length === 0 && !attachedFile) || overLimit}
+                            aria-label="Send message"
+                          >
                             <ArrowUp className="h-4 w-4" aria-hidden="true" />
-                          )}
-                        </Button>
+                          </Button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1574,6 +2041,66 @@ export function MultiAgentAssistantPage() {
                 </div>
               </div>
             </div>
+
+            {/* Desktop collapsible right-side workflow panel */}
+            {workflowOpen && (
+              <aside
+                aria-label="Live multi-agent workflow"
+                className="hidden w-80 shrink-0 border-l border-border/80 bg-slate-50/70 transition-all duration-200 lg:flex xl:w-96"
+              >
+                <AssistantWorkflowPanel
+                  snapshot={workflowSnapshot}
+                  conversationId={selectedConversationId}
+                  isLoading={workflowLoading}
+                  isLiveConnected={workflowLiveConnected}
+                  error={workflowError}
+                  onRetry={() => setWorkflowRefreshToken((token) => token + 1)}
+                  onClose={() => setWorkflowOpen(false)}
+                />
+              </aside>
+            )}
+
+            {/* Mobile right-side overlay workflow drawer */}
+            {workflowOpen && (
+              <div
+                className="fixed inset-0 z-50 flex justify-end lg:hidden"
+                role="dialog"
+                aria-modal="true"
+                aria-label="Live multi-agent workflow"
+              >
+                <button
+                  type="button"
+                  className="fixed inset-0 bg-navy-950/45 backdrop-blur-[2px]"
+                  aria-label="Close workflow panel"
+                  onClick={() => setWorkflowOpen(false)}
+                />
+                <div className="relative z-10 flex h-full w-full max-w-sm flex-col bg-white shadow-elevated">
+                  <AssistantWorkflowPanel
+                    snapshot={workflowSnapshot}
+                    conversationId={selectedConversationId}
+                    isLoading={workflowLoading}
+                    isLiveConnected={workflowLiveConnected}
+                    error={workflowError}
+                    onRetry={() => setWorkflowRefreshToken((token) => token + 1)}
+                    onClose={() => setWorkflowOpen(false)}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Delete conversation confirmation dialog */}
+            <ConfirmDialog
+              open={Boolean(conversationToDelete)}
+              onOpenChange={(open) => {
+                if (!open && !deletingConversation) setConversationToDelete(null);
+              }}
+              title="Delete conversation?"
+              description={`This will permanently delete "${conversationToDelete?.title || 'New health chat'}" and its assistant messages.`}
+              confirmLabel="Delete"
+              variant="destructive"
+              isLoading={deletingConversation}
+              onConfirm={() => void handleConfirmDeleteConversation()}
+            />
           </div>
         )}
       </ServiceState>

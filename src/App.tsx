@@ -94,7 +94,7 @@ export function App() {
       {/* Patient Portal */}
       <Route element={<ProtectedRoute allowedRoles={['PATIENT']} />}>
         <Route path="/patient" element={<PatientPortalLayout />}>
-          <Route index element={<Navigate to="/patient/dashboard" replace />} />
+          <Route index element={<Navigate to="/patient/assistant" replace />} />
           <Route path="dashboard" element={<PatientDashboardPage />} />
           <Route path="assistant" element={<MultiAgentAssistantPage />} />
           <Route path="symptom-assistant" element={<Navigate to="/patient/assistant" replace />} />

@@ -14,5 +14,7 @@ public interface AssistantMessageRepository extends JpaRepository<AssistantMessa
 
     long countByConversationId(String conversationId);
 
+    long deleteByConversationId(String conversationId);
+
     long deleteByCreatedAtBefore(Instant cutoff);
 }

@@ -151,9 +151,17 @@ async function attemptTokenRefresh(): Promise<string | null> {
 }
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { body, headers, skipAuth = false, ...rest } = options;
+  const { body, headers, skipAuth = false, signal: externalSignal, ...rest } = options;
   const controller = new AbortController();
   const timeoutId = window.setTimeout(() => controller.abort(), env.requestTimeoutMs);
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
 
   const buildHeaders = (tokenOverride?: string | null): HeadersInit => {
     const token = tokenOverride !== undefined ? tokenOverride : skipAuth ? null : getStoredToken();
@@ -211,11 +219,17 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
       throw err as ApiError;
     }
     if (err instanceof DOMException && err.name === 'AbortError') {
+      if (externalSignal?.aborted) {
+        throw toApiError(499, 'Execution cancelled by user.', 'TIMEOUT');
+      }
       throw toApiError(504, 'The request timed out while waiting for the MediBridge server.', 'TIMEOUT');
     }
     throw toApiError(0);
   } finally {
     window.clearTimeout(timeoutId);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
   }
 }
 
@@ -223,10 +237,28 @@ export function uploadMultipart<T>(
   path: string,
   formData: FormData,
   onProgress?: (percent: number) => void,
+  signal?: AbortSignal,
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${env.apiBaseUrl}${path}`);
+
+    const onAbort = () => {
+      xhr.abort();
+      reject(toApiError(0, 'Request was cancelled.', 'TIMEOUT'));
+    };
+    if (signal) {
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    const cleanupSignal = () => {
+      if (signal) {
+        signal.removeEventListener('abort', onAbort);
+      }
+    };
 
     const token = getStoredToken();
     if (token) {
@@ -240,6 +272,7 @@ export function uploadMultipart<T>(
     };
 
     xhr.onload = () => {
+      cleanupSignal();
       if (xhr.status >= 200 && xhr.status < 300) {
         try {
           resolve(JSON.parse(xhr.responseText) as T);
@@ -263,7 +296,12 @@ export function uploadMultipart<T>(
     };
 
     xhr.onerror = () => {
+      cleanupSignal();
       reject(toApiError(0));
+    };
+
+    xhr.onabort = () => {
+      cleanupSignal();
     };
 
     xhr.send(formData);

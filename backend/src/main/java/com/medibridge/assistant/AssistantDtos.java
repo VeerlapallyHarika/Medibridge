@@ -138,4 +138,49 @@ public final class AssistantDtos {
             Instant createdAt
     ) {
     }
+
+    /**
+     * Patient-facing view of the actual execution of one assistant run.
+     *
+     * <p>Contains only routing metadata, execution status/timings, and safe user-facing summaries.
+     * Hidden reasoning, system prompts, credentials, and raw patient records are never included.</p>
+     */
+    public record WorkflowSnapshot(
+            String conversationId,
+            String runId,
+            String runStatus,
+            boolean available,
+            boolean live,
+            boolean detailsUnavailable,
+            boolean emergencyEscalation,
+            String responseType,
+            String startedAt,
+            String completedAt,
+            Long totalDurationMs,
+            String errorCode,
+            String parallelGroup,
+            List<String> routingReasons,
+            List<AgentExecution> agents
+    ) {
+    }
+
+    public record AgentExecution(
+            String agent,
+            String displayName,
+            String description,
+            String status,
+            boolean selected,
+            int stage,
+            String parallelGroup,
+            String startedAt,
+            String completedAt,
+            Long durationMs,
+            String summary,
+            String routingReason,
+            List<String> limitations,
+            List<String> safetyFlags,
+            List<String> evidence,
+            List<String> uncertainties
+    ) {
+    }
 }
