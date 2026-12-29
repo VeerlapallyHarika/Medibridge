@@ -1,0 +1,7 @@
+crewai
+torch
+transformers
+qdrant-client
+pymupdf
+langchain-text-splitters
+python-dotenv
