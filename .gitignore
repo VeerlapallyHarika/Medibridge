@@ -32,3 +32,8 @@ backend/data/reports/
 !.vscode/extensions.json
 .idea
 .DS_Store
+
+# TypeScript build cache
+*.tsbuildinfo
+
+*.tsbuildinfo
