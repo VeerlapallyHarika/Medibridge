@@ -15,6 +15,7 @@ import {
   Loader2,
   Menu,
   MessageSquarePlus,
+  Mic,
   Paperclip,
   Plus,
   RefreshCw,
@@ -31,6 +32,8 @@ import {
 } from 'lucide-react';
 import { assistantService } from '@/services/api/assistantService';
 import { AssistantWorkflowPanel } from '@/components/common/AssistantWorkflowPanel';
+import { InlineVoiceBar } from '@/components/assistant/voice/InlineVoiceBar';
+import { useVoiceConversation, type VoiceSubmissionOutcome } from '@/hooks/useVoiceConversation';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { ServiceState } from '@/components/common/ServiceState';
 import { StatusBadge } from '@/components/common/StatusBadge';
@@ -65,6 +68,7 @@ import type {
   AssistantConversation,
   AssistantConversationReport,
   AssistantMessage,
+  AssistantResponse,
   AssistantSendMessageRequest,
   AssistantStructuredSymptomContext,
   SymptomAssessmentInput,
@@ -408,13 +412,11 @@ function AssistantMessageBubble({
   message,
   previousUserMessage,
   isSending,
-  onRetryWithConsent,
   onRegenerate,
 }: {
   message: AssistantMessage;
   previousUserMessage?: AssistantMessage;
   isSending: boolean;
-  onRetryWithConsent: (text: string, reportId?: string) => void;
   onRegenerate: (text: string, withConsent: boolean, reportId?: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
@@ -434,7 +436,6 @@ function AssistantMessageBubble({
   const disclaimer = asString(output.disclaimer);
   const failureReason = asString(output.reason);
   const isEmergency = responseType === 'EMERGENCY_ESCALATION' || asBoolean(output.emergencyAlertTriggered);
-  const isConsentRequired = responseType === 'CONSENT_REQUIRED';
   const isCombined = responseType === 'COMBINED_ANALYSIS';
   const isReportResponse = responseType === 'REPORT_ANALYSIS' || isCombined;
   const aiUsed = asBoolean(output.aiUsed);
@@ -531,23 +532,6 @@ function AssistantMessageBubble({
               <p className="mt-2 text-[11px] text-amber-800">
                 This is different from declining AI consent or disabling a capability. Local emergency screening still ran.
               </p>
-            </div>
-          )}
-
-          {isConsentRequired && prevUserText && (
-            <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-teal-200 bg-teal-50/60 p-3">
-              <p className="flex-1 text-xs text-navy-800">
-                No message was sent to an AI model. Give one-time consent to analyze this message with AI:
-              </p>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={isSending}
-                onClick={() => onRetryWithConsent(prevUserText, prevReportId)}
-              >
-                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                Allow AI &amp; Retry
-              </Button>
             </div>
           )}
 
@@ -859,7 +843,6 @@ export function MultiAgentAssistantPage() {
   );
 
   const [draft, setDraft] = useState('');
-  const [consentGranted, setConsentGranted] = useState(false);
   const [attachedFile, setAttachedFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number>(0);
@@ -889,6 +872,7 @@ export function MultiAgentAssistantPage() {
   const selectedConversationIdRef = useRef<string | null>(selectedConversationId);
   const activeSendControllerRef = useRef<AbortController | null>(null);
   const previousRunIdRef = useRef<string | null>(null);
+  const sendInFlightRef = useRef(false);
 
   useEffect(() => {
     selectedConversationIdRef.current = selectedConversationId;
@@ -1083,7 +1067,6 @@ export function MultiAgentAssistantPage() {
     setAttachedFile(null);
     setFileError(null);
     setUploadProgress(0);
-    setConsentGranted(false);
     setSymptomDraft(EMPTY_SYMPTOM_DRAFT);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -1091,6 +1074,7 @@ export function MultiAgentAssistantPage() {
   };
 
   const handleNewChat = async () => {
+    voice.endSession();
     setCreatingConversation(true);
     setSendError(null);
     setFileError(null);
@@ -1115,6 +1099,9 @@ export function MultiAgentAssistantPage() {
     setDeletingConversation(true);
     try {
       const deletedId = conversationToDelete.id;
+      if (selectedConversationIdRef.current === deletedId) {
+        voice.endSession();
+      }
       await assistantService.deleteConversation(deletedId);
       setConversationToDelete(null);
       const remaining = (conversations ?? []).filter((c) => c.id !== deletedId);
@@ -1150,128 +1137,159 @@ export function MultiAgentAssistantPage() {
     overrideText?: string;
     forceConsent?: boolean;
     reportId?: string;
-  }) => {
+    locale?: string;
+  }): Promise<VoiceSubmissionOutcome> => {
     const text = (options?.overrideText ?? draft).trim();
     const fileToSend = options?.overrideText ? null : attachedFile;
-    const useConsent = options?.forceConsent ?? consentGranted;
+    // Never fabricate or bypass mandatory backend AI consent; only pass true when explicitly provided.
+    const useConsent = Boolean(options?.forceConsent);
 
     if (!text && !fileToSend) {
-      setSendError('Type a message or attach a PDF medical report to get started.');
-      return;
+      const message = 'Type a message or attach a PDF medical report to get started.';
+      setSendError(message);
+      return { ok: false, errorMessage: message };
     }
     if (text.length > MAX_MESSAGE_CHARS) {
-      setSendError(
-        `Message is too long (${text.length.toLocaleString()} / ${MAX_MESSAGE_CHARS.toLocaleString()} characters).`,
-      );
-      return;
+      const message = `Message is too long (${text.length.toLocaleString()} / ${MAX_MESSAGE_CHARS.toLocaleString()} characters).`;
+      setSendError(message);
+      return { ok: false, errorMessage: message };
     }
 
-    const conversationId = await ensureConversation();
-    if (!conversationId) return;
+    // Guard against re-entrant/duplicate submissions (rapid double clicks, repeated voice confirms,
+    // or voice and text submissions racing each other).
+    if (sendInFlightRef.current) {
+      return {
+        ok: false,
+        errorMessage: 'Another message is still being processed. Please wait for it to finish.',
+      };
+    }
+    sendInFlightRef.current = true;
 
-    const displayMessage =
-      text || (fileToSend ? `Please review my uploaded medical report (${fileToSend.name}).` : '');
-
-    const abortController = new AbortController();
-    activeSendControllerRef.current = abortController;
-
-    // Reset previous run statuses so all 6 agent cards start clean for this request.
-    previousRunIdRef.current = workflowSnapshot?.runId ?? activeRunId ?? null;
-    setActiveRunId(null);
-    setWorkflowSnapshot(null);
-    setWorkflowError(null);
-
-    setSendError(null);
-    setFileError(null);
-    setUploadProgress(0);
-    setIsCancelling(false);
-    setOptimisticUserMsg({
-      id: `pending-${Date.now()}`,
-      content: displayMessage,
-      fileName: fileToSend?.name,
-      fileSize: fileToSend?.size,
-      createdAt: new Date().toISOString(),
-    });
-    setIsSending(true);
+    // A manual text/PDF submission ends any active voice session so the microphone cannot keep
+    // listening while a typed conversation turn is in flight.
+    if (!options?.overrideText && voice.state.sessionActive) {
+      voice.endSession();
+    }
 
     try {
-      const locale = typeof navigator !== 'undefined' ? navigator.language.slice(0, 16) : undefined;
-      let responseRunId: string | null = null;
-      if (fileToSend) {
-        const response = await assistantService.uploadReportAndMessage(
-          conversationId,
-          {
-            file: fileToSend,
-            message: text || undefined,
-            aiConsentGranted: useConsent,
-            locale,
-          },
-          (percent) => setUploadProgress(percent),
-          abortController.signal,
-        );
-        responseRunId = response.runId ?? null;
-      } else {
-        const payload: AssistantSendMessageRequest = {
-          message: text,
-          aiConsentGranted: useConsent,
-          locale,
-          reportId: options?.reportId,
+      const conversationId = await ensureConversation();
+      if (!conversationId) {
+        return {
+          ok: false,
+          errorMessage: 'Could not start a conversation. Please try again.',
         };
-        if (!options?.overrideText && symptomDetailsAttached) {
-          payload.symptomContext = buildSymptomContext(symptomDraft);
-        }
-        const response = await assistantService.sendMessage(
-          conversationId,
-          payload,
-          abortController.signal,
-        );
-        responseRunId = response.runId ?? null;
-      }
-      const stillViewingConversation = selectedConversationIdRef.current === conversationId;
-      if (responseRunId && stillViewingConversation) {
-        setActiveRunId(responseRunId);
-      }
-      if (stillViewingConversation) {
-        setWorkflowRefreshToken((token) => token + 1);
       }
 
-      if (!options?.overrideText) {
-        resetComposer();
-      }
-      if (stillViewingConversation) {
-        await Promise.all([refetchMessages(), refetchConversations(), refetchConversationReports()]);
-      } else {
-        await refetchConversations();
-      }
-    } catch (err) {
-      const stillViewingConversation = selectedConversationIdRef.current === conversationId;
-      const apiErr = err as ApiError;
-      const wasAborted = abortController.signal.aborted || apiErr.status === 499;
-      if (stillViewingConversation) {
-        if (wasAborted) {
-          setSendError('Assistant run was cancelled.');
-          setWorkflowRefreshToken((token) => token + 1);
-          await refetchMessages();
+      const displayMessage =
+        text || (fileToSend ? `Please review my uploaded medical report (${fileToSend.name}).` : '');
+
+      const abortController = new AbortController();
+      activeSendControllerRef.current = abortController;
+
+      // Reset previous run statuses so all 6 agent cards start clean for this request.
+      previousRunIdRef.current = workflowSnapshot?.runId ?? activeRunId ?? null;
+      setActiveRunId(null);
+      setWorkflowSnapshot(null);
+      setWorkflowError(null);
+
+      setSendError(null);
+      setFileError(null);
+      setUploadProgress(0);
+      setIsCancelling(false);
+      setOptimisticUserMsg({
+        id: `pending-${Date.now()}`,
+        content: displayMessage,
+        fileName: fileToSend?.name,
+        fileSize: fileToSend?.size,
+        createdAt: new Date().toISOString(),
+      });
+      setIsSending(true);
+
+      try {
+        const locale =
+          options?.locale ??
+          (typeof navigator !== 'undefined' ? navigator.language.slice(0, 16) : undefined);
+        let response: AssistantResponse;
+        if (fileToSend) {
+          response = await assistantService.uploadReportAndMessage(
+            conversationId,
+            {
+              file: fileToSend,
+              message: text || undefined,
+              aiConsentGranted: useConsent,
+              locale,
+            },
+            (percent) => setUploadProgress(percent),
+            abortController.signal,
+          );
         } else {
-          setActiveRunId(null);
-          setWorkflowRefreshToken((token) => token + 1);
-          setSendError(
-            apiErr.isServiceUnavailable
-              ? 'The MediBridge Health Assistant is temporarily unavailable. Please verify the backend is running and try again.'
-              : apiErr.message || 'Could not process your request. Please try again.',
+          const payload: AssistantSendMessageRequest = {
+            message: text,
+            aiConsentGranted: useConsent,
+            locale,
+            reportId: options?.reportId,
+          };
+          if (!options?.overrideText && symptomDetailsAttached) {
+            payload.symptomContext = buildSymptomContext(symptomDraft);
+          }
+          response = await assistantService.sendMessage(
+            conversationId,
+            payload,
+            abortController.signal,
           );
         }
+        const responseRunId = response.runId ?? null;
+        const stillViewingConversation = selectedConversationIdRef.current === conversationId;
+        if (responseRunId && stillViewingConversation) {
+          setActiveRunId(responseRunId);
+        }
+        if (stillViewingConversation) {
+          setWorkflowRefreshToken((token) => token + 1);
+        }
+
+        if (!options?.overrideText) {
+          resetComposer();
+        }
+        if (stillViewingConversation) {
+          await Promise.all([refetchMessages(), refetchConversations(), refetchConversationReports()]);
+        } else {
+          await refetchConversations();
+        }
+        return { ok: true, response };
+      } catch (err) {
+        const stillViewingConversation = selectedConversationIdRef.current === conversationId;
+        const apiErr = err as ApiError;
+        const wasAborted = abortController.signal.aborted || apiErr.status === 499;
+        const errorMessage = wasAborted
+          ? 'Assistant run was cancelled.'
+          : apiErr.isServiceUnavailable
+            ? 'The MediBridge Health Assistant is temporarily unavailable. Please verify the backend is running and try again.'
+            : apiErr.message || 'Could not process your request. Please try again.';
+        if (stillViewingConversation) {
+          if (wasAborted) {
+            setSendError('Assistant run was cancelled.');
+            setWorkflowRefreshToken((token) => token + 1);
+            await refetchMessages();
+          } else {
+            setActiveRunId(null);
+            setWorkflowRefreshToken((token) => token + 1);
+            setSendError(errorMessage);
+          }
+        }
+        return { ok: false, aborted: wasAborted, errorMessage };
+      } finally {
+        if (activeSendControllerRef.current === abortController) {
+          activeSendControllerRef.current = null;
+        }
+        previousRunIdRef.current = null;
+        setIsSending(false);
+        setIsCancelling(false);
+        setOptimisticUserMsg(null);
+        setUploadProgress(0);
+        composerRef.current?.focus();
       }
     } finally {
-      if (activeSendControllerRef.current === abortController) {
-        activeSendControllerRef.current = null;
-      }
-      previousRunIdRef.current = null;
-      setIsSending(false);
-      setIsCancelling(false);
-      setOptimisticUserMsg(null);
-      setUploadProgress(0);
-      composerRef.current?.focus();
+      sendInFlightRef.current = false;
     }
   };
 
@@ -1290,6 +1308,17 @@ export function MultiAgentAssistantPage() {
       activeSendControllerRef.current?.abort();
     }
   }, [isSending, isCancelling]);
+
+  // Voice messages reuse the exact same authenticated sendMessage pipeline, consent state,
+  // workflow SSE and cancellation flow as typed messages — all inline inside this chat.
+  const voice = useVoiceConversation({
+    onSubmitMessage: (text, language) =>
+      sendPayload({ overrideText: text, locale: language }),
+    onCancelActiveRun: handleCancelActiveRun,
+    enabled: assistantEnabled,
+    continuousConversation: true,
+    audioLevelEnabled: true,
+  });
 
   const handleComposerKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && !event.shiftKey) {
@@ -1457,6 +1486,7 @@ export function MultiAgentAssistantPage() {
                             conversation={conversation}
                             selected={conversation.id === selectedConversationId}
                             onSelect={() => {
+                              voice.endSession();
                               setActiveRunId(null);
                               setWorkflowSnapshot(null);
                               setSelectedConversationId(conversation.id);
@@ -1713,13 +1743,10 @@ export function MultiAgentAssistantPage() {
                             message={message}
                             previousUserMessage={previousUser}
                             isSending={isSending}
-                            onRetryWithConsent={(text, reportId) =>
-                              void sendPayload({ overrideText: text, forceConsent: true, reportId })
-                            }
                             onRegenerate={(text, withConsent, reportId) =>
                               void sendPayload({
                                 overrideText: text,
-                                forceConsent: withConsent || consentGranted,
+                                forceConsent: withConsent,
                                 reportId,
                               })
                             }
@@ -1786,6 +1813,8 @@ export function MultiAgentAssistantPage() {
                   )}
 
                   <div className="rounded-2xl border border-border bg-white shadow-soft transition-colors focus-within:border-teal-500 focus-within:ring-2 focus-within:ring-teal-500/15">
+                    <InlineVoiceBar voice={voice} runningAgentNames={runningAgentNames} />
+
                     {(attachedFile || symptomDetailsAttached) && (
                       <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-3 py-2">
                         {attachedFile && (
@@ -1852,6 +1881,34 @@ export function MultiAgentAssistantPage() {
                           onChange={(e) => validateAndAttachFile(e.target.files?.[0])}
                           aria-label="Attach medical report PDF"
                         />
+                        <Button
+                          type="button"
+                          variant={voice.state.sessionActive ? 'secondary' : 'ghost'}
+                          size="sm"
+                          className={cn(
+                            'h-8 gap-1.5 px-2.5 text-xs',
+                            voice.state.sessionActive
+                              ? 'bg-teal-600 text-white hover:bg-teal-700'
+                              : 'text-navy-700 hover:bg-slate-100 hover:text-teal-700',
+                          )}
+                          onClick={() => {
+                            if (voice.state.sessionActive) {
+                              voice.endSession();
+                            } else {
+                              void voice.startSession();
+                            }
+                          }}
+                          aria-pressed={voice.state.sessionActive}
+                          aria-label={
+                            voice.state.sessionActive ? 'End voice mode' : 'Start voice mode'
+                          }
+                          disabled={isSending && !voice.state.sessionActive}
+                        >
+                          <Mic className="h-4 w-4" aria-hidden="true" />
+                          <span className="hidden sm:inline">
+                            {voice.state.sessionActive ? 'End voice' : 'Voice'}
+                          </span>
+                        </Button>
                         <Button
                           type="button"
                           variant="ghost"
@@ -1986,17 +2043,6 @@ export function MultiAgentAssistantPage() {
                             </div>
                           </DialogContent>
                         </Dialog>
-
-                        <label className="ml-1 flex cursor-pointer items-center gap-1.5 rounded-full border border-border/80 bg-slate-50 px-2.5 py-1 text-[11px] text-navy-700 hover:bg-slate-100">
-                          <Checkbox
-                            checked={consentGranted}
-                            onCheckedChange={(checked) => setConsentGranted(Boolean(checked))}
-                            disabled={isSending}
-                            aria-label="Allow AI processing for this message"
-                            className="h-3.5 w-3.5"
-                          />
-                          <span>Allow AI</span>
-                        </label>
                       </div>
 
                       <div className="flex items-center gap-2">
