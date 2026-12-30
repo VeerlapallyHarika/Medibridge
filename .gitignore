@@ -36,4 +36,18 @@ backend/data/reports/
 # TypeScript build cache
 *.tsbuildinfo
 
-*.tsbuildinfo
+
+# Local environment files
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+
+# Python virtual environments
+.venv/
+venv/

@@ -1,7 +1,9 @@
 crewai
+google-genai
 torch
 transformers
 qdrant-client
 pymupdf
 langchain-text-splitters
 python-dotenv
+pytest>=8,<10
