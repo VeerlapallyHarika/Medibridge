@@ -32,3 +32,12 @@ backend/data/reports/
 !.vscode/extensions.json
 .idea
 .DS_Store
+
+
+# Python generated files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.env
