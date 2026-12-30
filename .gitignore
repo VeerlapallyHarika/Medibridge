@@ -14,7 +14,7 @@ target/
 *.class
 surefire-reports/
 
-# Local environment
+# Local environment files
 .env
 .env.local
 .env.*.local
@@ -33,11 +33,12 @@ backend/data/reports/
 .idea
 .DS_Store
 
-
 # Python generated files
 __pycache__/
 *.py[cod]
+*.pyo
 .pytest_cache/
+
+# Python virtual environments
 .venv/
 venv/
-.env

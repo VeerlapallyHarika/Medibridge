@@ -182,3 +182,50 @@ export interface AssistantResponse {
   retentionDays: number;
   createdAt: string;
 }
+
+export type WorkflowAgentStatus =
+  | 'PENDING'
+  | 'RUNNING'
+  | 'COMPLETED'
+  | 'PARTIAL'
+  | 'FAILED'
+  | 'BLOCKED'
+  | 'SKIPPED'
+  | 'CANCELLED';
+
+export interface WorkflowAgentExecution {
+  agent: string;
+  displayName: string;
+  description: string;
+  status: WorkflowAgentStatus;
+  selected: boolean;
+  stage: number;
+  parallelGroup?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  durationMs?: number | null;
+  summary?: string | null;
+  routingReason?: string | null;
+  limitations: string[];
+  safetyFlags: string[];
+  evidence: string[];
+  uncertainties: string[];
+}
+
+export interface WorkflowSnapshot {
+  conversationId: string;
+  runId?: string | null;
+  runStatus?: string | null;
+  available: boolean;
+  live: boolean;
+  detailsUnavailable: boolean;
+  emergencyEscalation: boolean;
+  responseType?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  totalDurationMs?: number | null;
+  errorCode?: string | null;
+  parallelGroup?: string | null;
+  routingReasons: string[];
+  agents: WorkflowAgentExecution[];
+}

@@ -2,6 +2,7 @@ package com.medibridge.assistant;
 
 import com.medibridge.assistant.agent.AssistantAgentRequest;
 import com.medibridge.assistant.agent.AssistantAgentResult;
+import com.medibridge.assistant.agent.AssistantAgentType;
 import com.medibridge.assistant.agent.AssistantRoutingDecision;
 import com.medibridge.assistant.conversation.AssistantConversation;
 import com.medibridge.assistant.conversation.AssistantConversationRepository;
@@ -9,6 +10,7 @@ import com.medibridge.assistant.conversation.AssistantConversationStatus;
 import com.medibridge.assistant.conversation.AssistantMessage;
 import com.medibridge.assistant.conversation.AssistantMessageRepository;
 import com.medibridge.assistant.conversation.AssistantMessageRole;
+import com.medibridge.assistant.run.AssistantExecutionTracker;
 import com.medibridge.assistant.run.AssistantRun;
 import com.medibridge.assistant.run.AssistantRunRepository;
 import com.medibridge.assistant.run.AssistantRunStatus;
@@ -24,6 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -76,6 +79,14 @@ public class AssistantPersistenceService {
         return conversationRepository.save(conversation);
     }
 
+    @Transactional
+    public void deleteConversation(String userId, String conversationId) {
+        AssistantConversation conversation = requireConversation(userId, conversationId);
+        messageRepository.deleteByConversationId(conversation.getId());
+        runRepository.deleteByConversationId(conversation.getId());
+        conversationRepository.delete(conversation);
+    }
+
     @Transactional(readOnly = true)
     public List<AssistantConversation> listConversations(String userId) {
         PatientProfile patient = requirePatient(userId);
@@ -90,7 +101,86 @@ public class AssistantPersistenceService {
     @Transactional(readOnly = true)
     public List<AssistantMessage> listMessages(String userId, String conversationId) {
         requireConversation(userId, conversationId);
-        return messageRepository.findByConversationIdOrderByCreatedAtAsc(conversationId);
+        return loadOrderedMessages(conversationId);
+    }
+
+    private List<AssistantMessage> loadOrderedMessages(String conversationId) {
+        List<AssistantMessage> raw = messageRepository.findByConversationIdOrderByCreatedAtAsc(conversationId);
+        if (raw.size() <= 1) {
+            return raw;
+        }
+        List<AssistantRun> runs = runRepository.findByConversationIdOrderByCreatedAtAsc(conversationId);
+        Map<String, Integer> messageRunOrder = new HashMap<>();
+        for (int i = 0; i < runs.size(); i++) {
+            AssistantRun run = runs.get(i);
+            if (run.getRequestedMessageId() != null) {
+                messageRunOrder.putIfAbsent(run.getRequestedMessageId(), i);
+            }
+            if (run.getResponseMessageId() != null) {
+                messageRunOrder.put(run.getResponseMessageId(), i);
+            }
+        }
+        Map<String, Integer> runIdOrder = new HashMap<>(runs.size());
+        for (int i = 0; i < runs.size(); i++) {
+            runIdOrder.put(runs.get(i).getId(), i);
+        }
+        Map<String, Integer> originalIndex = new HashMap<>(raw.size());
+        for (int i = 0; i < raw.size(); i++) {
+            originalIndex.put(raw.get(i).getId(), i);
+        }
+
+        List<AssistantMessage> sorted = new ArrayList<>(raw);
+        sorted.sort((a, b) -> {
+            Instant ta = a.getCreatedAt();
+            Instant tb = b.getCreatedAt();
+            if (ta == null && tb != null) {
+                return 1;
+            }
+            if (ta != null && tb == null) {
+                return -1;
+            }
+            if (ta != null && tb != null) {
+                int cmp = ta.compareTo(tb);
+                if (cmp != 0) {
+                    return cmp;
+                }
+            }
+            Integer runOrderA = messageRunOrder.getOrDefault(
+                    a.getId(), a.getRunId() == null ? null : runIdOrder.get(a.getRunId()));
+            Integer runOrderB = messageRunOrder.getOrDefault(
+                    b.getId(), b.getRunId() == null ? null : runIdOrder.get(b.getRunId()));
+            if (runOrderA != null && runOrderB != null && !runOrderA.equals(runOrderB)) {
+                return Integer.compare(runOrderA, runOrderB);
+            }
+            int roleA = a.getRole() == AssistantMessageRole.USER ? 0 : 1;
+            int roleB = b.getRole() == AssistantMessageRole.USER ? 0 : 1;
+            if (roleA != roleB) {
+                return Integer.compare(roleA, roleB);
+            }
+            return Integer.compare(
+                    originalIndex.getOrDefault(a.getId(), 0),
+                    originalIndex.getOrDefault(b.getId(), 0));
+        });
+        return sorted;
+    }
+
+    @Transactional(readOnly = true)
+    public AssistantRun getRun(String userId, String runId) {
+        return requireRun(userId, runId);
+    }
+
+    /**
+     * Returns the active run for a conversation if one is in flight, otherwise the most recent run.
+     * Always scoped to the authenticated patient's conversation.
+     */
+    @Transactional(readOnly = true)
+    public AssistantRun getLatestRunForConversation(String userId, String conversationId) {
+        AssistantConversation conversation = requireConversation(userId, conversationId);
+        return runRepository
+                .findFirstByConversationIdAndStatusOrderByCreatedAtDesc(
+                        conversation.getId(), AssistantRunStatus.RUNNING)
+                .or(() -> runRepository.findFirstByConversationIdOrderByCreatedAtDesc(conversation.getId()))
+                .orElse(null);
     }
 
     @Transactional
@@ -190,6 +280,20 @@ public class AssistantPersistenceService {
     }
 
     @Transactional
+    public AssistantRun cancelRun(String userId, String runId) {
+        AssistantRun run = requireRun(userId, runId);
+        if (run.getStatus() != null && run.getStatus().isTerminal()) {
+            return run;
+        }
+        run.setStatus(AssistantRunStatus.CANCELLED);
+        run.setErrorCode("CANCELLED");
+        if (run.getCompletedAt() == null) {
+            run.setCompletedAt(Instant.now());
+        }
+        return runRepository.save(run);
+    }
+
+    @Transactional
     public AssistantRun completeRun(
             String userId,
             String runId,
@@ -201,6 +305,9 @@ public class AssistantPersistenceService {
         AssistantRun run = requireRun(userId, runId);
         if (status == null || !status.isTerminal()) {
             throw new BadRequestException("An assistant run must complete with a terminal status.");
+        }
+        if (run.getStatus() == AssistantRunStatus.CANCELLED) {
+            return run;
         }
         if (run.getStatus() != null && run.getStatus().isTerminal()) {
             throw new BadRequestException("Assistant run is already complete.");
@@ -219,6 +326,16 @@ public class AssistantPersistenceService {
      */
     @Transactional
     public AssistantRun recordAgentResults(String userId, String runId, List<AssistantAgentResult> results) {
+        return recordAgentResults(userId, runId, results, Map.of());
+    }
+
+    @Transactional
+    public AssistantRun recordAgentResults(
+            String userId,
+            String runId,
+            List<AssistantAgentResult> results,
+            Map<AssistantAgentType, AssistantExecutionTracker.AgentSnapshot> liveAgents
+    ) {
         AssistantRun run = requireRun(userId, runId);
         List<Map<String, Object>> executions = new ArrayList<>();
         if (results != null) {
@@ -231,7 +348,25 @@ public class AssistantPersistenceService {
                 execution.put("status", result.status().name());
                 execution.put("latencyMs", result.latencyMs());
                 execution.put("model", result.model());
-                execution.put("safetyFlags", result.safetyFlags());
+                execution.put("safetyFlags", safeList(result.safetyFlags(), 6, 300));
+                execution.put("summary", truncate(result.summary(), 600));
+                execution.put("limitations", safeList(result.limitations(), 6, 400));
+                AssistantExecutionTracker.AgentSnapshot snap =
+                        liveAgents == null ? null : liveAgents.get(result.agentType());
+                if (snap != null) {
+                    if (snap.stage() > 0) {
+                        execution.put("stage", snap.stage());
+                    }
+                    if (snap.parallelGroup() != null) {
+                        execution.put("parallelGroup", snap.parallelGroup());
+                    }
+                    if (snap.startedAt() != null) {
+                        execution.put("startedAt", snap.startedAt().toString());
+                    }
+                    if (snap.completedAt() != null) {
+                        execution.put("completedAt", snap.completedAt().toString());
+                    }
+                }
                 executions.add(execution);
             }
         }
@@ -299,7 +434,29 @@ public class AssistantPersistenceService {
         if (value == null) {
             return null;
         }
-        return value.length() <= maxChars ? value : value.substring(0, maxChars);
+        String trimmed = value.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        return trimmed.length() <= maxChars ? trimmed : trimmed.substring(0, maxChars);
+    }
+
+    private static List<String> safeList(List<String> values, int maxItems, int maxChars) {
+        if (values == null || values.isEmpty()) {
+            return List.of();
+        }
+        List<String> result = new ArrayList<>();
+        for (String value : values) {
+            if (result.size() >= maxItems) {
+                break;
+            }
+            String cleaned = value == null ? null : value.trim();
+            if (cleaned == null || cleaned.isEmpty()) {
+                continue;
+            }
+            result.add(cleaned.length() <= maxChars ? cleaned : cleaned.substring(0, maxChars));
+        }
+        return List.copyOf(result);
     }
 
     /**
@@ -313,7 +470,7 @@ public class AssistantPersistenceService {
             int maxTurns
     ) {
         requireConversation(userId, conversationId);
-        List<AssistantMessage> messages = messageRepository.findByConversationIdOrderByCreatedAtAsc(conversationId);
+        List<AssistantMessage> messages = loadOrderedMessages(conversationId);
         int safeMax = Math.max(0, Math.min(maxTurns, 20));
         if (safeMax == 0 || messages.isEmpty()) {
             return List.of();
@@ -369,7 +526,7 @@ public class AssistantPersistenceService {
     @Transactional(readOnly = true)
     public List<String> getConversationReportIds(String userId, String conversationId) {
         requireConversation(userId, conversationId);
-        List<AssistantMessage> messages = messageRepository.findByConversationIdOrderByCreatedAtAsc(conversationId);
+        List<AssistantMessage> messages = loadOrderedMessages(conversationId);
         List<String> ordered = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
         for (int i = messages.size() - 1; i >= 0; i--) {
@@ -417,7 +574,7 @@ public class AssistantPersistenceService {
     @Transactional(readOnly = true)
     public List<String> getRecentUserMessages(String userId, String conversationId, int limit) {
         requireConversation(userId, conversationId);
-        List<AssistantMessage> messages = messageRepository.findByConversationIdOrderByCreatedAtAsc(conversationId);
+        List<AssistantMessage> messages = loadOrderedMessages(conversationId);
         List<String> recent = new ArrayList<>();
         for (int i = messages.size() - 1; i >= 0 && recent.size() < Math.max(1, limit); i--) {
             AssistantMessage msg = messages.get(i);

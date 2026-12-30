@@ -52,4 +52,57 @@
   .bg-subtle-surface {
     background: linear-gradient(180deg, rgba(239, 252, 251, 0.55) 0%, rgba(248, 250, 252, 0.9) 100%);
   }
+
+  .voice-wave-listen {
+    animation: voice-wave-listen 2.6s ease-in-out infinite;
+  }
+
+  .voice-wave-think {
+    animation: voice-wave-think 1.35s ease-in-out infinite;
+  }
+
+  .voice-wave-speak {
+    animation: voice-wave-speak 0.95s ease-in-out infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .voice-wave-listen,
+    .voice-wave-think,
+    .voice-wave-speak {
+      animation: none !important;
+    }
+  }
+}
+
+@keyframes voice-wave-listen {
+  0%, 100% {
+    transform: scaleY(0.86);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scaleY(1.14);
+    opacity: 0.95;
+  }
+}
+
+@keyframes voice-wave-think {
+  0%, 100% {
+    transform: scaleY(0.45);
+    opacity: 0.4;
+  }
+  50% {
+    transform: scaleY(1.15);
+    opacity: 1;
+  }
+}
+
+@keyframes voice-wave-speak {
+  0%, 100% {
+    transform: scaleY(0.52);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scaleY(1.18);
+    opacity: 1;
+  }
 }

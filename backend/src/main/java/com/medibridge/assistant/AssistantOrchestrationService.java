@@ -14,6 +14,7 @@ import com.medibridge.assistant.agent.AssistantRoutingDecision;
 import com.medibridge.assistant.conversation.AssistantConversation;
 import com.medibridge.assistant.conversation.AssistantMessage;
 import com.medibridge.assistant.conversation.AssistantMessageRole;
+import com.medibridge.assistant.run.AssistantExecutionTracker;
 import com.medibridge.assistant.run.AssistantRun;
 import com.medibridge.assistant.run.AssistantRunStatus;
 import com.medibridge.audit.AuditService;
@@ -81,6 +82,7 @@ public class AssistantOrchestrationService {
     private final AssistantRoutingPolicy routingPolicy;
     private final AssistantAgentRegistry agentRegistry;
     private final AssistantPersistenceService persistenceService;
+    private final AssistantExecutionTracker executionTracker;
     private final ReportService reportService;
     private final MedicalReportRepository reportRepository;
     private final AiGatewayService aiGatewayService;
@@ -94,6 +96,7 @@ public class AssistantOrchestrationService {
             AssistantRoutingPolicy routingPolicy,
             AssistantAgentRegistry agentRegistry,
             AssistantPersistenceService persistenceService,
+            AssistantExecutionTracker executionTracker,
             ReportService reportService,
             MedicalReportRepository reportRepository,
             AiGatewayService aiGatewayService,
@@ -106,6 +109,7 @@ public class AssistantOrchestrationService {
         this.routingPolicy = routingPolicy;
         this.agentRegistry = agentRegistry;
         this.persistenceService = persistenceService;
+        this.executionTracker = executionTracker;
         this.reportService = reportService;
         this.reportRepository = reportRepository;
         this.aiGatewayService = aiGatewayService;
@@ -158,6 +162,12 @@ public class AssistantOrchestrationService {
         return persistenceService.listConversations(userId).stream()
                 .map(this::toConversationDto)
                 .toList();
+    }
+
+    public void deleteConversation(String userId, String conversationId) {
+        featureGate.assertEnabled();
+        persistenceService.deleteConversation(userId, conversationId);
+        executionTracker.evictConversation(conversationId);
     }
 
     public List<AssistantDtos.MessageDto> listMessages(String userId, String conversationId) {
@@ -307,6 +317,7 @@ public class AssistantOrchestrationService {
                 aiConsentGranted,
                 featureGate.consentPolicyVersion()
         );
+        executionTracker.start(run.getId(), conversationId, decision.selectedAgents(), run.getStartedAt());
 
         long startNanos = System.nanoTime();
         List<AssistantAgentResult> results = new ArrayList<>();
@@ -320,25 +331,41 @@ public class AssistantOrchestrationService {
             boolean runSymptomAndReportInParallel = selectedAgents.contains(AssistantAgentType.SYMPTOM_ANALYSIS)
                     && selectedAgents.contains(AssistantAgentType.REPORT_ANALYSIS)
                     && !screening.emergencyTriggered();
+            String parallelGroup = runSymptomAndReportInParallel
+                    ? AssistantWorkflowService.PARALLEL_SYMPTOM_AND_REPORT
+                    : null;
+            Map<AssistantAgentType, Integer> stages = executionStages(selectedAgents, parallelGroup);
 
             // Always run SAFETY first.
             if (selectedAgents.contains(AssistantAgentType.SAFETY)) {
                 AssistantAgent safetyAgent = agentRegistry.find(AssistantAgentType.SAFETY).orElse(null);
                 if (safetyAgent != null) {
-                    results.add(safetyAgent.execute(baseAgentRequest));
+                    executionTracker.markRunning(run.getId(), AssistantAgentType.SAFETY,
+                            stages.getOrDefault(AssistantAgentType.SAFETY, 1), null);
+                    AssistantAgentResult result = safetyAgent.execute(baseAgentRequest);
+                    executionTracker.markFinished(run.getId(), result);
+                    results.add(result);
                 }
             }
 
-            if (!screening.emergencyTriggered()) {
+            if (!screening.emergencyTriggered() && !executionTracker.isCancelled(run.getId())) {
                 if (runSymptomAndReportInParallel) {
-                    results.addAll(executeSymptomAndReportConcurrently(baseAgentRequest));
+                    results.addAll(executeSymptomAndReportConcurrently(
+                            run.getId(), baseAgentRequest, stages, parallelGroup));
                 } else {
                     for (AssistantAgentType type : selectedAgents) {
+                        if (executionTracker.isCancelled(run.getId())) {
+                            break;
+                        }
                         if (type == AssistantAgentType.SYMPTOM_ANALYSIS
                                 || type == AssistantAgentType.REPORT_ANALYSIS) {
                             AssistantAgent agent = agentRegistry.find(type).orElse(null);
                             if (agent != null) {
-                                results.add(agent.execute(baseAgentRequest));
+                                executionTracker.markRunning(run.getId(), type,
+                                        stages.getOrDefault(type, 2), null);
+                                AssistantAgentResult result = agent.execute(baseAgentRequest);
+                                executionTracker.markFinished(run.getId(), result);
+                                results.add(result);
                             }
                         }
                     }
@@ -346,6 +373,9 @@ public class AssistantOrchestrationService {
 
                 // Run remaining additive / dependent agents sequentially.
                 for (AssistantAgentType type : selectedAgents) {
+                    if (executionTracker.isCancelled(run.getId())) {
+                        break;
+                    }
                     if (type == AssistantAgentType.SAFETY
                             || type == AssistantAgentType.SYMPTOM_ANALYSIS
                             || type == AssistantAgentType.REPORT_ANALYSIS) {
@@ -360,8 +390,21 @@ public class AssistantOrchestrationService {
                     AssistantAgentRequest requestForAgent =
                             enrichAgentRequestWithPriorResults(baseAgentRequest, results, type);
 
-                    results.add(agent.execute(requestForAgent));
+                    executionTracker.markRunning(run.getId(), type,
+                            stages.getOrDefault(type, 3), null);
+                    AssistantAgentResult result = agent.execute(requestForAgent);
+                    executionTracker.markFinished(run.getId(), result);
+                    results.add(result);
                 }
+            }
+
+            if (executionTracker.isCancelled(run.getId())) {
+                AssistantExecutionTracker.LiveSnapshot liveSnap = executionTracker.snapshot(run.getId());
+                persistenceService.recordAgentResults(
+                        userId, run.getId(), results, liveSnap == null ? Map.of() : liveSnap.agents());
+                AssistantRun cancelled = persistenceService.cancelRun(userId, run.getId());
+                executionTracker.markRunCancelled(run.getId());
+                return cancelledResponse(conversationId, cancelled, decision, results, aiConsentGranted);
             }
 
             plan = planResponse(
@@ -383,7 +426,9 @@ public class AssistantOrchestrationService {
                     plan.structuredOutput()
             );
             persistenceService.attachResponseMessage(userId, run.getId(), assistantMessage.getId());
-            persistenceService.recordAgentResults(userId, run.getId(), results);
+            AssistantExecutionTracker.LiveSnapshot liveSnap = executionTracker.snapshot(run.getId());
+            persistenceService.recordAgentResults(
+                    userId, run.getId(), results, liveSnap == null ? Map.of() : liveSnap.agents());
 
             boolean llmUsed = plan.llmUsedOverride() != null
                     ? plan.llmUsedOverride()
@@ -397,6 +442,7 @@ public class AssistantOrchestrationService {
                             .orElse(null);
             AssistantRun completed = persistenceService.completeRun(
                     userId, run.getId(), plan.runStatus(), plan.errorCode(), llmUsed, model);
+            executionTracker.markRunEnded(run.getId(), plan.errorCode());
 
             long totalLatencyMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
             recordAudit(userId, actorEmail, actorRole, run.getId(), plan, results.size(), llmUsed, model, totalLatencyMs);
@@ -413,16 +459,22 @@ public class AssistantOrchestrationService {
                     model
             );
         } catch (BadRequestException ex) {
-            persistenceService.recordAgentResults(userId, run.getId(), results);
+            AssistantExecutionTracker.LiveSnapshot liveSnap = executionTracker.snapshot(run.getId());
+            persistenceService.recordAgentResults(
+                    userId, run.getId(), results, liveSnap == null ? Map.of() : liveSnap.agents());
             persistenceService.completeRun(userId, run.getId(), AssistantRunStatus.BLOCKED, "INPUT_REJECTED");
+            executionTracker.markRunEnded(run.getId(), "INPUT_REJECTED");
             auditService.recordEvent(userId, actorEmail, actorRole,
                     "ASSISTANT_INPUT_REJECTED", "ASSISTANT_RUN", run.getId(),
                     "MEDIUM", "BLOCKED", "Assistant input was rejected by security validation; no AI output was produced.");
             throw ex;
         } catch (RuntimeException ex) {
             log.warn("Assistant run failed safely (runId={}, type={}): {}", run.getId(), ex.getClass().getSimpleName(), ex.getMessage(), ex);
-            persistenceService.recordAgentResults(userId, run.getId(), results);
+            AssistantExecutionTracker.LiveSnapshot liveSnap = executionTracker.snapshot(run.getId());
+            persistenceService.recordAgentResults(
+                    userId, run.getId(), results, liveSnap == null ? Map.of() : liveSnap.agents());
             persistenceService.completeRun(userId, run.getId(), AssistantRunStatus.FAILED, "ORCHESTRATION_ERROR");
+            executionTracker.markRunEnded(run.getId(), "ORCHESTRATION_ERROR");
             auditService.recordEvent(userId, actorEmail, actorRole,
                     "ASSISTANT_RUN_FAILED", "ASSISTANT_RUN", run.getId(),
                     "MEDIUM", "FAILED", "Assistant run failed safely; no fabricated clinical content was returned.");
@@ -431,7 +483,36 @@ public class AssistantOrchestrationService {
         }
     }
 
-    private List<AssistantAgentResult> executeSymptomAndReportConcurrently(AssistantAgentRequest agentRequest) {
+    private static Map<AssistantAgentType, Integer> executionStages(
+            List<AssistantAgentType> selectedAgents,
+            String parallelGroup
+    ) {
+        Map<AssistantAgentType, Integer> stages = new LinkedHashMap<>();
+        int stage = 0;
+        for (AssistantAgentType type : selectedAgents) {
+            boolean parallelMember = AssistantWorkflowService.PARALLEL_SYMPTOM_AND_REPORT.equals(parallelGroup)
+                    && (type == AssistantAgentType.SYMPTOM_ANALYSIS || type == AssistantAgentType.REPORT_ANALYSIS);
+            if (parallelMember) {
+                if (!stages.containsKey(AssistantAgentType.SYMPTOM_ANALYSIS)
+                        && !stages.containsKey(AssistantAgentType.REPORT_ANALYSIS)) {
+                    stage++;
+                }
+                stages.put(type, stage);
+                stages.put(AssistantAgentType.SYMPTOM_ANALYSIS, stage);
+                stages.put(AssistantAgentType.REPORT_ANALYSIS, stage);
+            } else {
+                stages.put(type, ++stage);
+            }
+        }
+        return stages;
+    }
+
+    private List<AssistantAgentResult> executeSymptomAndReportConcurrently(
+            String runId,
+            AssistantAgentRequest agentRequest,
+            Map<AssistantAgentType, Integer> stages,
+            String parallelGroup
+    ) {
         AssistantAgent symptomAgent = agentRegistry.find(AssistantAgentType.SYMPTOM_ANALYSIS).orElse(null);
         AssistantAgent reportAgent = agentRegistry.find(AssistantAgentType.REPORT_ANALYSIS).orElse(null);
         if (symptomAgent == null && reportAgent == null) {
@@ -441,27 +522,13 @@ public class AssistantOrchestrationService {
 
         CompletableFuture<AssistantAgentResult> symptomFuture = symptomAgent == null
                 ? CompletableFuture.completedFuture(null)
-                : CompletableFuture.supplyAsync(() -> {
-                    SecurityContext previous = SecurityContextHolder.getContext();
-                    try {
-                        SecurityContextHolder.setContext(callerSecurityContext);
-                        return symptomAgent.execute(agentRequest);
-                    } finally {
-                        SecurityContextHolder.setContext(previous);
-                    }
-                }, AGENT_EXECUTOR);
+                : CompletableFuture.supplyAsync(() -> executeTrackedAgent(
+                        runId, symptomAgent, agentRequest, stages, parallelGroup, callerSecurityContext), AGENT_EXECUTOR);
 
         CompletableFuture<AssistantAgentResult> reportFuture = reportAgent == null
                 ? CompletableFuture.completedFuture(null)
-                : CompletableFuture.supplyAsync(() -> {
-                    SecurityContext previous = SecurityContextHolder.getContext();
-                    try {
-                        SecurityContextHolder.setContext(callerSecurityContext);
-                        return reportAgent.execute(agentRequest);
-                    } finally {
-                        SecurityContextHolder.setContext(previous);
-                    }
-                }, AGENT_EXECUTOR);
+                : CompletableFuture.supplyAsync(() -> executeTrackedAgent(
+                        runId, reportAgent, agentRequest, stages, parallelGroup, callerSecurityContext), AGENT_EXECUTOR);
 
         List<AssistantAgentResult> ordered = new ArrayList<>();
         AssistantAgentResult symptomResult = symptomFuture.join();
@@ -473,6 +540,31 @@ public class AssistantOrchestrationService {
             ordered.add(reportResult);
         }
         return ordered;
+    }
+
+    private AssistantAgentResult executeTrackedAgent(
+            String runId,
+            AssistantAgent agent,
+            AssistantAgentRequest agentRequest,
+            Map<AssistantAgentType, Integer> stages,
+            String parallelGroup,
+            SecurityContext callerSecurityContext
+    ) {
+        AssistantAgentType type = agent.type();
+        int stage = stages.getOrDefault(type, 2);
+        executionTracker.markRunning(runId, type, stage, parallelGroup);
+        SecurityContext previous = SecurityContextHolder.getContext();
+        try {
+            SecurityContextHolder.setContext(callerSecurityContext);
+            AssistantAgentResult result = agent.execute(agentRequest);
+            executionTracker.markFinished(runId, result);
+            return result;
+        } catch (RuntimeException ex) {
+            executionTracker.markAgentFailed(runId, type, stage, parallelGroup);
+            throw ex;
+        } finally {
+            SecurityContextHolder.setContext(previous);
+        }
     }
 
     private AssistantAgentRequest enrichAgentRequestWithPriorResults(
@@ -1025,6 +1117,49 @@ public class AssistantOrchestrationService {
                 null,
                 CLINICAL_DISCLAIMER,
                 safetyFlags(results)
+        );
+    }
+
+    private AssistantDtos.AssistantResponse cancelledResponse(
+            String conversationId,
+            AssistantRun run,
+            AssistantRoutingDecision decision,
+            List<AssistantAgentResult> results,
+            boolean aiConsentGranted
+    ) {
+        String message = "This assistant run was cancelled before completion.";
+        Map<String, Object> output = new LinkedHashMap<>();
+        output.put("responseType", "CANCELLED");
+        output.put("urgencyLevel", "ROUTINE_CARE");
+        output.put("emergencyAlertTriggered", false);
+        output.put("aiUsed", false);
+        output.put("summary", message);
+        output.put("disclaimer", CLINICAL_DISCLAIMER);
+        return new AssistantDtos.AssistantResponse(
+                conversationId,
+                run.getId(),
+                run.getStatus().name(),
+                null,
+                "CANCELLED",
+                "ROUTINE_CARE",
+                false,
+                aiConsentGranted,
+                false,
+                null,
+                decision.selectedAgents().stream().map(Enum::name).toList(),
+                results.stream().map(result -> result.agentType().name()).toList(),
+                decision.reasons(),
+                message,
+                List.of(),
+                List.of(NO_EMERGENCY_DISCLOSURE),
+                List.of(),
+                List.of(),
+                List.of(),
+                null,
+                output,
+                CLINICAL_DISCLAIMER,
+                featureGate.retentionDays(),
+                run.getCompletedAt() == null ? Instant.now() : run.getCompletedAt()
         );
     }
 
