@@ -90,6 +90,7 @@ export function buildQueryString(params?: Record<string, string | number | boole
 interface RequestOptions extends Omit<RequestInit, 'body'> {
   body?: unknown;
   skipAuth?: boolean;
+  timeoutMs?: number;
 }
 
 async function parseErrorResponse(response: Response): Promise<ApiError> {
@@ -151,9 +152,20 @@ async function attemptTokenRefresh(): Promise<string | null> {
 }
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { body, headers, skipAuth = false, signal: externalSignal, ...rest } = options;
+  const {
+    body,
+    headers,
+    skipAuth = false,
+    signal: externalSignal,
+    timeoutMs,
+    ...rest
+  } = options;
+  const resolvedTimeoutMs =
+    typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? timeoutMs
+      : env.requestTimeoutMs;
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), env.requestTimeoutMs);
+  const timeoutId = window.setTimeout(() => controller.abort(), resolvedTimeoutMs);
   const onExternalAbort = () => controller.abort();
   if (externalSignal) {
     if (externalSignal.aborted) {
@@ -238,10 +250,14 @@ export function uploadMultipart<T>(
   formData: FormData,
   onProgress?: (percent: number) => void,
   signal?: AbortSignal,
+  timeoutMs?: number,
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${env.apiBaseUrl}${path}`);
+    if (typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      xhr.timeout = timeoutMs;
+    }
 
     const onAbort = () => {
       xhr.abort();
@@ -298,6 +314,11 @@ export function uploadMultipart<T>(
     xhr.onerror = () => {
       cleanupSignal();
       reject(toApiError(0));
+    };
+
+    xhr.ontimeout = () => {
+      cleanupSignal();
+      reject(toApiError(504, 'The request timed out while waiting for the MediBridge server.', 'TIMEOUT'));
     };
 
     xhr.onabort = () => {

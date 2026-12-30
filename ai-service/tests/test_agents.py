@@ -61,3 +61,15 @@ def test_builds_all_five_agents(monkeypatch):
         assert agent_config["allow_delegation"] is False
         assert agent_config["verbose"] is False
         assert agent_config["llm"] is not None
+
+    roles_by_key = {key: cfg["role"] for key, cfg in result.items()}
+    assert roles_by_key == {
+        "clarifier": "Clinical Text Clarifier Agent",
+        "rag_analyzer": "Symptom RAG Analyzer Agent",
+        "evidence_scanner": "Evidence-Based Scanner Agent",
+        "data_fusion": "Clinical Data Fusion Agent",
+        "adaptive_optimizer": "Adaptive Optimizer Agent",
+    }
+    assert "not automatically assume" in result["evidence_scanner"]["goal"].lower()
+    assert "need_more_evidence" in result["adaptive_optimizer"]["goal"].lower()
+    assert "de-identified" in result["clarifier"]["goal"].lower()

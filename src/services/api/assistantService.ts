@@ -10,6 +10,8 @@ import type {
   WorkflowSnapshot,
 } from '@/types/ai';
 
+export const ASSISTANT_REQUEST_TIMEOUT_MS = env.assistantRequestTimeoutMs;
+
 export interface WorkflowStreamHandlers {
   onSnapshot: (snapshot: WorkflowSnapshot) => void;
   onError?: (error: unknown) => void;
@@ -175,6 +177,7 @@ export const assistantService = {
         method: 'POST',
         body: payload,
         signal,
+        timeoutMs: ASSISTANT_REQUEST_TIMEOUT_MS,
       },
     );
   },
@@ -208,6 +211,7 @@ export const assistantService = {
       formData,
       onProgress,
       signal,
+      ASSISTANT_REQUEST_TIMEOUT_MS,
     );
   },
 };

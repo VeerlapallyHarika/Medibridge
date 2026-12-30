@@ -51,3 +51,6 @@ __pycache__/
 # Python virtual environments
 .venv/
 venv/
+
+# Local Qdrant vector store data - never commit
+qdrant_data/

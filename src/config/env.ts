@@ -4,4 +4,5 @@ export const env = {
   appTagline:
     (import.meta.env.VITE_APP_TAGLINE as string | undefined) || 'Your Health Journey, Connected.',
   requestTimeoutMs: 15000,
+  assistantRequestTimeoutMs: 180000,
 } as const;

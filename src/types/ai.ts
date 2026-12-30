@@ -127,13 +127,59 @@ export interface AssistantStructuredSymptomContext {
   redFlagChecklist?: SymptomAssessmentInput['redFlagChecklist'];
 }
 
+export type ResearchSourceType = 'pubmed' | 'qdrant' | 'web_search' | (string & {});
+
+export interface ResearchCitation {
+  evidenceId?: string | null;
+  sourceType?: ResearchSourceType | null;
+  sourceName?: string | null;
+  title?: string | null;
+  authors?: string[] | string | null;
+  pmid?: string | null;
+  doi?: string | null;
+  url?: string | null;
+  documentName?: string | null;
+  pageNumber?: number | null;
+  publicationDate?: string | null;
+  journal?: string | null;
+  peerReviewed?: boolean | null;
+  clinicallyValidated?: boolean | null;
+}
+
+export interface ResearchSourceStatus {
+  source?: string | null;
+  status?: string | null;
+  retrievedCount?: number | null;
+  addedCount?: number | null;
+  errorCode?: string | null;
+  errorMessage?: string | null;
+}
+
+export interface ResearchAiStructuredOutput {
+  researchAiUsed?: boolean | null;
+  researchAiStatus?: string | null;
+  researchAiAnswer?: string | null;
+  citations?: ResearchCitation[] | null;
+  evidence?: Array<Record<string, unknown>> | null;
+  evidenceBySource?: Record<string, Array<Record<string, unknown>>> | null;
+  retrievalStatus?: string | null;
+  externalEvidenceStatus?: string | null;
+  sourceStatuses?: ResearchSourceStatus[] | null;
+  iterationsCompleted?: number | null;
+  duplicateCount?: number | null;
+  stoppingReason?: string | null;
+  retrievalMetadata?: Record<string, unknown> | null;
+  researchDisclaimer?: string | null;
+  limitations?: string[] | null;
+}
+
 export interface AssistantMessage {
   id: string;
   runId?: string | null;
   role: 'USER' | 'ASSISTANT' | string;
   content: string;
   contentFormat?: string | null;
-  structuredOutput?: Record<string, unknown> | null;
+  structuredOutput?: (Record<string, unknown> & ResearchAiStructuredOutput) | null;
   createdAt: string;
 }
 
@@ -177,7 +223,7 @@ export interface AssistantResponse {
   questionsForDoctor: string[];
   recommendedSpecialties: string[];
   emergencyGuidance?: string | null;
-  structuredOutput: Record<string, unknown>;
+  structuredOutput: Record<string, unknown> & ResearchAiStructuredOutput;
   disclaimer: string;
   retentionDays: number;
   createdAt: string;

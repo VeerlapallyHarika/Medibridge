@@ -22,6 +22,7 @@ import com.medibridge.assessment.EmergencyScreeningRules;
 import com.medibridge.config.JsonHelper;
 import com.medibridge.exception.BadRequestException;
 import com.medibridge.exception.ServiceUnavailableException;
+import com.medibridge.exception.UnauthorizedAccessException;
 import com.medibridge.report.MedicalReport;
 import com.medibridge.report.MedicalReportRepository;
 import com.medibridge.report.ReportDtos;
@@ -30,6 +31,7 @@ import com.medibridge.security.ai.AiInputSecurityService;
 import com.medibridge.security.ai.AiOutputValidator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -90,6 +92,7 @@ public class AssistantOrchestrationService {
     private final AiOutputValidator aiOutputValidator;
     private final AuditService auditService;
     private final JsonHelper jsonHelper;
+    private final ResearchAiClient researchAiClient;
 
     public AssistantOrchestrationService(
             AssistantFeatureGate featureGate,
@@ -105,6 +108,39 @@ public class AssistantOrchestrationService {
             AuditService auditService,
             JsonHelper jsonHelper
     ) {
+        this(
+                featureGate,
+                routingPolicy,
+                agentRegistry,
+                persistenceService,
+                executionTracker,
+                reportService,
+                reportRepository,
+                aiGatewayService,
+                aiInputSecurityService,
+                aiOutputValidator,
+                auditService,
+                jsonHelper,
+                null
+        );
+    }
+
+    @Autowired
+    public AssistantOrchestrationService(
+            AssistantFeatureGate featureGate,
+            AssistantRoutingPolicy routingPolicy,
+            AssistantAgentRegistry agentRegistry,
+            AssistantPersistenceService persistenceService,
+            AssistantExecutionTracker executionTracker,
+            ReportService reportService,
+            MedicalReportRepository reportRepository,
+            AiGatewayService aiGatewayService,
+            AiInputSecurityService aiInputSecurityService,
+            AiOutputValidator aiOutputValidator,
+            AuditService auditService,
+            JsonHelper jsonHelper,
+            ResearchAiClient researchAiClient
+    ) {
         this.featureGate = featureGate;
         this.routingPolicy = routingPolicy;
         this.agentRegistry = agentRegistry;
@@ -117,6 +153,7 @@ public class AssistantOrchestrationService {
         this.aiOutputValidator = aiOutputValidator;
         this.auditService = auditService;
         this.jsonHelper = jsonHelper;
+        this.researchAiClient = researchAiClient;
     }
 
     public AssistantDtos.AssistantStatus status() {
@@ -276,6 +313,14 @@ public class AssistantOrchestrationService {
             userMeta = new LinkedHashMap<>();
             userMeta.put("reportId", request.reportId().trim());
         }
+        if (request.symptomContext() != null) {
+            if (userMeta == null) {
+                userMeta = new LinkedHashMap<>();
+            }
+            // Persist the submitted symptomContext on this USER message (patient-scoped)
+            // so consent-gated resends/regenerations preserve the exact original input.
+            userMeta.put("symptomContext", request.symptomContext());
+        }
         return executeOrchestration(userId, actorEmail, actorRole, conversation, rawMessage, request, userMeta);
     }
 
@@ -410,6 +455,18 @@ public class AssistantOrchestrationService {
             plan = planResponse(
                     userId, actorEmail, actorRole, rawMessage, screening, decision,
                     conversationContext, results, aiConsentGranted);
+
+            plan = enrichWithResearchAiIfEligible(
+                    run.getId(),
+                    userId,
+                    actorEmail,
+                    actorRole,
+                    rawMessage,
+                    request.symptomContext(),
+                    screening,
+                    aiConsentGranted,
+                    plan
+            );
 
             if ("AI_UNAVAILABLE".equals(plan.responseType())) {
                 log.warn("Assistant run ended without AI-generated output (runId={}, reason={}).",
@@ -1704,6 +1761,381 @@ public class AssistantOrchestrationService {
                     ex.getClass().getSimpleName());
             return null;
         }
+    }
+
+    private ResponsePlan enrichWithResearchAiIfEligible(
+            String runId,
+            String userId,
+            String actorEmail,
+            String actorRole,
+            String rawMessage,
+            AssistantDtos.SymptomContext symptomContext,
+            EmergencyScreeningRules.ScreeningResult screening,
+            boolean aiConsentGranted,
+            ResponsePlan plan
+    ) {
+        // Hard gates: feature flags, explicit consent, deterministic emergency precedence, and eligible response types.
+        if (researchAiClient == null || !featureGate.isResearchAiEnabled()) {
+            return plan;
+        }
+        if (screening.emergencyTriggered() || !aiConsentGranted) {
+            return plan;
+        }
+        if (executionTracker.isCancelled(runId)) {
+            return plan;
+        }
+        if (!isResearchAiEligibleResponseType(plan.responseType())) {
+            return plan;
+        }
+
+        // Screen user input through AiInputSecurityService before any external Python call.
+        final String sanitizedMessage;
+        try {
+            sanitizedMessage = aiInputSecurityService.screenUserText(
+                    "Assistant message",
+                    rawMessage,
+                    featureGate.maxMessageChars(),
+                    true,
+                    "ASSISTANT_MESSAGE",
+                    userId,
+                    actorEmail,
+                    actorRole,
+                    "ASSISTANT_CONVERSATION"
+            ).getSanitizedInput();
+        } catch (BadRequestException ex) {
+            Map<String, Object> output = new LinkedHashMap<>(plan.structuredOutput());
+            output.put("researchAiUsed", false);
+            output.put("researchAiStatus", "INPUT_REJECTED");
+            return withUpdatedPlan(plan, output, plan.limitations());
+        }
+
+        if (sanitizedMessage == null || sanitizedMessage.isBlank()) {
+            return plan;
+        }
+
+        Map<String, Object> deidentifiedContext = buildDeidentifiedResearchContext(
+                symptomContext, userId, actorEmail, actorRole);
+
+        long startNanos = System.nanoTime();
+        executionTracker.markRunning(runId, AssistantAgentType.KNOWLEDGE_RETRIEVAL, 4, null);
+        try {
+            ResearchAiDtos.AnalyzeResponse aiResponse = researchAiClient.analyze(
+                    new ResearchAiDtos.AnalyzeRequest(sanitizedMessage, true, deidentifiedContext, null)
+            );
+            String validatedAnswer = validateResearchAiAnswer(aiResponse.answer());
+            if (validatedAnswer == null) {
+                Map<String, Object> output = new LinkedHashMap<>(plan.structuredOutput());
+                output.put("researchAiUsed", false);
+                output.put("researchAiStatus", "VALIDATION_FAILED");
+                List<String> updatedLimitations = appendLimitation(
+                        plan.limitations(),
+                        "Supplemental research AI output failed safety validation and was omitted.");
+                long latencyMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
+                executionTracker.markFinished(runId, new AssistantAgentResult(
+                        AssistantAgentType.KNOWLEDGE_RETRIEVAL,
+                        AssistantAgentResultStatus.FAILED,
+                        "Research AI output failed safety validation.",
+                        Map.of("researchAiStatus", "VALIDATION_FAILED"),
+                        List.of("Research AI output was omitted after failing validation."),
+                        List.of(),
+                        latencyMs,
+                        "VALIDATION_FAILED"
+                ));
+                return withUpdatedPlan(plan, output, updatedLimitations);
+            }
+
+            Map<String, Object> output = new LinkedHashMap<>(plan.structuredOutput());
+            output.put("researchAiUsed", true);
+            output.put("researchAiStatus", "SUCCEEDED");
+            output.put("researchAiAnswer", validatedAnswer);
+
+            List<Map<String, Object>> mappedCitations = mapCitations(aiResponse.citations());
+            output.put("citations", mappedCitations);
+            output.put("knowledgeSources", mergeKnowledgeSources(output.get("knowledgeSources"), mappedCitations));
+            output.put("evidence", aiResponse.evidence());
+            output.put("evidenceBySource", aiResponse.evidenceBySource());
+            output.put("retrievalStatus", aiResponse.retrievalStatus());
+            output.put("externalEvidenceStatus", aiResponse.externalEvidenceStatus());
+            output.put("sourceStatuses", mapSourceStatuses(aiResponse.sourceStatuses()));
+            output.put("iterationsCompleted", aiResponse.iterationsCompleted());
+            output.put("duplicateCount", aiResponse.duplicateCount());
+            output.put("stoppingReason", aiResponse.stoppingReason());
+            output.put("retrievalMetadata", aiResponse.retrievalMetadata());
+            if (aiResponse.disclaimer() != null && !aiResponse.disclaimer().isBlank()) {
+                output.put("researchDisclaimer", aiResponse.disclaimer());
+            }
+
+            List<String> updatedLimitations = appendLimitation(
+                    plan.limitations(),
+                    "Research evidence sources distinguish PubMed records (not automatically assumed peer-reviewed), local documents, and unverified web search results.");
+
+            long latencyMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
+            executionTracker.markFinished(runId, new AssistantAgentResult(
+                    AssistantAgentType.KNOWLEDGE_RETRIEVAL,
+                    AssistantAgentResultStatus.SUCCEEDED,
+                    "Retrieved biomedical research evidence via internal research AI pipeline.",
+                    Map.of(
+                            "researchAiUsed", true,
+                            "citationCount", mappedCitations.size(),
+                            "retrievalStatus", stringValue(aiResponse.retrievalStatus(), "unknown"),
+                            "externalEvidenceStatus", stringValue(aiResponse.externalEvidenceStatus(), "unknown")
+                    ),
+                    List.of("Evidence is informational only and not clinically validated."),
+                    List.of(),
+                    latencyMs,
+                    null
+            ));
+
+            return withUpdatedPlan(plan, output, updatedLimitations);
+        } catch (ServiceUnavailableException | UnauthorizedAccessException | BadRequestException ex) {
+            log.warn("Research AI enrichment unavailable ({}).", ex.getClass().getSimpleName());
+            return researchAiUnavailableFallback(plan, runId, startNanos, "UNAVAILABLE");
+        } catch (RuntimeException ex) {
+            log.warn("Research AI enrichment failed ({}).", ex.getClass().getSimpleName());
+            return researchAiUnavailableFallback(plan, runId, startNanos, "UNAVAILABLE");
+        }
+    }
+
+    private ResponsePlan researchAiUnavailableFallback(
+            ResponsePlan plan,
+            String runId,
+            long startNanos,
+            String status
+    ) {
+        Map<String, Object> output = new LinkedHashMap<>(plan.structuredOutput());
+        output.put("researchAiUsed", false);
+        output.put("researchAiStatus", status);
+        List<String> updatedLimitations = appendLimitation(
+                plan.limitations(),
+                "Supplemental biomedical research retrieval was temporarily unavailable for this request.");
+        long latencyMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
+        executionTracker.markFinished(runId, new AssistantAgentResult(
+                AssistantAgentType.KNOWLEDGE_RETRIEVAL,
+                AssistantAgentResultStatus.FAILED,
+                "Research AI retrieval was unavailable; existing fallback preserved.",
+                Map.of("researchAiStatus", status),
+                List.of("Research AI retrieval was unavailable."),
+                List.of(),
+                latencyMs,
+                "RESEARCH_AI_UNAVAILABLE"
+        ));
+        return withUpdatedPlan(plan, output, updatedLimitations);
+    }
+
+    private boolean isResearchAiEligibleResponseType(String responseType) {
+        if (responseType == null) {
+            return false;
+        }
+        return switch (responseType) {
+            case "SYMPTOM_ASSESSMENT", "GENERAL_GUIDANCE", "REPORT_ANALYSIS", "COMBINED_ANALYSIS", "AI_UNAVAILABLE" -> true;
+            default -> false;
+        };
+    }
+
+    private Map<String, Object> buildDeidentifiedResearchContext(
+            AssistantDtos.SymptomContext symptomContext,
+            String userId,
+            String actorEmail,
+            String actorRole
+    ) {
+        if (symptomContext == null) {
+            return Map.of();
+        }
+        Map<String, Object> ctx = new LinkedHashMap<>();
+        putSanitizedField(ctx, "primarySymptoms", symptomContext.primarySymptoms(), 4000, userId, actorEmail, actorRole);
+        putSanitizedField(ctx, "duration", symptomContext.duration(), 120, userId, actorEmail, actorRole);
+        putSanitizedField(ctx, "severity", symptomContext.severity(), 24, userId, actorEmail, actorRole);
+        if (symptomContext.age() != null && symptomContext.age() >= 0 && symptomContext.age() <= 130) {
+            ctx.put("age", symptomContext.age());
+        }
+        putSanitizedField(ctx, "biologicalSex", symptomContext.biologicalSex(), 40, userId, actorEmail, actorRole);
+        putSanitizedField(ctx, "existingConditions", symptomContext.existingConditions(), 1000, userId, actorEmail, actorRole);
+        putSanitizedField(ctx, "currentMedications", symptomContext.currentMedications(), 1000, userId, actorEmail, actorRole);
+        putSanitizedField(ctx, "allergies", symptomContext.allergies(), 500, userId, actorEmail, actorRole);
+        return ctx;
+    }
+
+    private void putSanitizedField(
+            Map<String, Object> target,
+            String key,
+            String value,
+            int maxLen,
+            String userId,
+            String actorEmail,
+            String actorRole
+    ) {
+        if (value == null || value.isBlank()) {
+            return;
+        }
+        try {
+            String sanitized = aiInputSecurityService.screenUserText(
+                    key,
+                    value,
+                    maxLen,
+                    false,
+                    "ASSISTANT_CONTEXT",
+                    userId,
+                    actorEmail,
+                    actorRole,
+                    "ASSISTANT_CONVERSATION"
+            ).getSanitizedInput();
+            if (sanitized != null && !sanitized.isBlank()) {
+                target.put(key, sanitized);
+            }
+        } catch (BadRequestException ignored) {
+            // Omit any suspicious free-text field rather than forwarding unsafe content.
+        }
+    }
+
+    private String validateResearchAiAnswer(String rawAnswer) {
+        if (rawAnswer == null || rawAnswer.isBlank()) {
+            return null;
+        }
+        try {
+            String wrapped = jsonHelper.toJson(Map.of("answer", rawAnswer));
+            JsonNode validated = aiOutputValidator.parseAndValidateJsonObject(wrapped, List.of("answer"));
+            String safe = aiOutputValidator.safeText(validated, "answer", 8000, "");
+            return safe.isBlank() ? null : safe;
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    private List<Map<String, Object>> mapCitations(List<ResearchAiDtos.Citation> citations) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (citations == null) {
+            return out;
+        }
+        for (ResearchAiDtos.Citation c : citations) {
+            if (c == null) {
+                continue;
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("evidenceId", c.evidenceId());
+            item.put("sourceType", c.sourceType());
+            item.put("sourceName", c.sourceName());
+            item.put("title", c.title());
+            item.put("pmid", c.pmid());
+            item.put("doi", c.doi());
+            item.put("url", c.url());
+            item.put("documentName", c.documentName());
+            item.put("pageNumber", c.pageNumber());
+            item.put("publicationDate", c.publicationDate());
+            item.put("journal", c.journal());
+            // Never coerce null/unknown peer-review status to true.
+            item.put("peerReviewed", c.peerReviewed());
+            // Never mark evidence clinically validated unless source explicitly reported true.
+            item.put("clinicallyValidated", Boolean.TRUE.equals(c.clinicallyValidated()));
+            out.add(item);
+        }
+        return out;
+    }
+
+    private List<Map<String, Object>> mapSourceStatuses(List<ResearchAiDtos.SourceStatus> statuses) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (statuses == null) {
+            return out;
+        }
+        for (ResearchAiDtos.SourceStatus s : statuses) {
+            if (s == null) {
+                continue;
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("source", s.source());
+            item.put("status", s.status());
+            item.put("retrievedCount", s.retrievedCount());
+            item.put("addedCount", s.addedCount());
+            item.put("errorCode", s.errorCode());
+            item.put("errorMessage", s.errorMessage());
+            out.add(item);
+        }
+        return out;
+    }
+
+    private List<Map<String, Object>> mergeKnowledgeSources(
+            Object existingSources,
+            List<Map<String, Object>> citations
+    ) {
+        List<Map<String, Object>> merged = new ArrayList<>();
+        Set<String> seenUrls = new LinkedHashSet<>();
+
+        if (existingSources instanceof List<?> list) {
+            for (Object raw : list) {
+                if (raw instanceof Map<?, ?> m) {
+                    Object urlObj = m.get("url");
+                    String url = urlObj == null ? "" : String.valueOf(urlObj).trim();
+                    if (!url.isEmpty() && seenUrls.add(url)) {
+                        Map<String, Object> copy = new LinkedHashMap<>();
+                        Object nameObj = m.get("name");
+                        copy.put("name", nameObj == null ? "Reference" : String.valueOf(nameObj));
+                        copy.put("url", url);
+                        if (m.get("publisher") != null) {
+                            copy.put("publisher", String.valueOf(m.get("publisher")));
+                        }
+                        merged.add(copy);
+                    }
+                }
+            }
+        }
+
+        for (Map<String, Object> citation : citations) {
+            Object urlObj = citation.get("url");
+            String url = urlObj == null ? "" : String.valueOf(urlObj).trim();
+            if (url.isEmpty() || !seenUrls.add(url)) {
+                continue;
+            }
+            Map<String, Object> entry = new LinkedHashMap<>();
+            String title = stringValue(citation.get("title"), stringValue(citation.get("sourceName"), "Evidence source"));
+            entry.put("name", title);
+            entry.put("url", url);
+            String sourceType = stringValue(citation.get("sourceType"), "unknown");
+            String publisher = switch (sourceType) {
+                case "pubmed" -> "PubMed / NCBI";
+                case "qdrant" -> "MediBridge Local Corpus";
+                case "web_search" -> "Web Search (Unverified)";
+                default -> stringValue(citation.get("sourceName"), "External Source");
+            };
+            entry.put("publisher", publisher);
+            merged.add(entry);
+        }
+        return merged;
+    }
+
+    private List<String> appendLimitation(List<String> existing, String note) {
+        List<String> updated = existing == null ? new ArrayList<>() : new ArrayList<>(existing);
+        if (note != null && !note.isBlank() && !updated.contains(note)) {
+            updated.add(note);
+        }
+        return updated;
+    }
+
+    private ResponsePlan withUpdatedPlan(
+            ResponsePlan plan,
+            Map<String, Object> updatedOutput,
+            List<String> updatedLimitations
+    ) {
+        Map<String, Object> syncedOutput = new LinkedHashMap<>(updatedOutput);
+        if (updatedLimitations != null) {
+            syncedOutput.put("limitations", updatedLimitations);
+        }
+        return new ResponsePlan(
+                plan.responseType(),
+                plan.urgencyLevel(),
+                plan.emergencyAlertTriggered(),
+                plan.content(),
+                syncedOutput,
+                plan.runStatus(),
+                plan.errorCode(),
+                plan.nextSteps(),
+                updatedLimitations,
+                plan.questionsForDoctor(),
+                plan.recommendedSpecialties(),
+                plan.emergencyGuidance(),
+                plan.disclaimer(),
+                plan.safetyFlags(),
+                plan.llmUsedOverride(),
+                plan.modelOverride()
+        );
     }
 
     private record AiSynthesisResult(

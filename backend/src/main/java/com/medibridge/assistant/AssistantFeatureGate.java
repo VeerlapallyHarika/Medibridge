@@ -24,6 +24,15 @@ public class AssistantFeatureGate {
         return appProperties.getAssistant().isEnabled();
     }
 
+    /**
+     * Returns true only when BOTH the master assistant flag and the internal
+     * Python research AI configuration are explicitly enabled.
+     */
+    public boolean isResearchAiEnabled() {
+        AppProperties.ResearchAi researchAi = appProperties.getResearchAi();
+        return isEnabled() && researchAi != null && researchAi.isConfigured();
+    }
+
     public boolean isLongTermMemoryEnabled() {
         return isEnabled() && appProperties.getAssistant().isLongTermMemoryEnabled();
     }

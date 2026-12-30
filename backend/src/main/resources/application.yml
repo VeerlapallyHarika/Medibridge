@@ -64,6 +64,14 @@ app:
     # Assistant conversations/messages/run records are deleted after this many days.
     retention-days: ${ASSISTANT_RETENTION_DAYS:90}
     retention-cleanup-cron: ${ASSISTANT_RETENTION_CLEANUP_CRON:0 30 3 * * *}
+  research-ai:
+    # Internal Python five-agent retrieval service (server-to-server only).
+    # Dark by default; never exposed directly to browsers.
+    enabled: ${RESEARCH_AI_ENABLED:false}
+    base-url: ${RESEARCH_AI_BASE_URL:http://127.0.0.1:8090}
+    connect-timeout-ms: ${RESEARCH_AI_CONNECT_TIMEOUT_MS:5000}
+    response-timeout-ms: ${RESEARCH_AI_RESPONSE_TIMEOUT_MS:180000}
+    internal-token: ${RESEARCH_AI_INTERNAL_TOKEN:}
 
 logging:
   level:

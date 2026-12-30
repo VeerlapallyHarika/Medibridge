@@ -3,12 +3,15 @@ import {
   Activity,
   AlertTriangle,
   ArrowUp,
+  BookOpen,
   Bot,
   Check,
   CheckCircle2,
   Copy,
+  Database,
   ExternalLink,
   FileText,
+  Globe,
   HelpCircle,
   History,
   Info,
@@ -63,6 +66,14 @@ import {
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useApiQuery } from '@/hooks/useApiQuery';
+import {
+  formatResearchToken,
+  formatSafeAssistantError,
+  parseDeduplicatedKnowledgeSources,
+  parseResearchMetadata,
+  type ParsedResearchCitation,
+  type ParsedResearchMetadata,
+} from '@/lib/researchEvidence';
 import { cn, formatDateTime, formatFileSize } from '@/lib/utils';
 import type {
   AssistantConversation,
@@ -147,18 +158,21 @@ interface ExtractedMetricRow {
   plainLanguageNote?: string;
 }
 
-interface KnowledgeSourceLink {
-  name: string;
-  url: string;
-  publisher?: string;
-}
-
 interface PendingOptimisticUserMessage {
   id: string;
   content: string;
   fileName?: string;
   fileSize?: number;
   createdAt: string;
+}
+
+interface FailedSendAttempt {
+  overrideText?: string;
+  forceConsent?: boolean;
+  reportId?: string;
+  symptomContext?: AssistantStructuredSymptomContext;
+  locale?: string;
+  canRetry: boolean;
 }
 
 const EMPTY_SYMPTOM_DRAFT: SymptomDraft = {
@@ -214,20 +228,6 @@ function asMetricList(value: unknown): ExtractedMetricRow[] {
   return rows;
 }
 
-function asSourceList(value: unknown): KnowledgeSourceLink[] {
-  if (!Array.isArray(value)) return [];
-  const sources: KnowledgeSourceLink[] = [];
-  for (const item of value) {
-    if (!item || typeof item !== 'object') continue;
-    const raw = item as Record<string, unknown>;
-    const name = asString(raw.name);
-    const url = asString(raw.url);
-    if (!name || !url || !url.startsWith('https://')) continue;
-    sources.push({ name, url, publisher: asString(raw.publisher) });
-  }
-  return sources;
-}
-
 function asAttachedReport(structured?: Record<string, unknown> | null): {
   fileName: string;
   reportId?: string;
@@ -264,6 +264,63 @@ function hasAnySymptomDraftValue(draft: SymptomDraft): boolean {
   );
 }
 
+const VALID_SYMPTOM_SEVERITIES = new Set<SymptomSeverity>(['MILD', 'MODERATE', 'SEVERE', 'CRITICAL']);
+const RED_FLAG_KEYS: Array<keyof SymptomAssessmentInput['redFlagChecklist']> = [
+  'chestPainOrPressure',
+  'difficultyBreathing',
+  'suddenWeaknessOrNumbness',
+  'severeBleeding',
+  'lossOfConsciousness',
+  'suicidalOrSelfHarmThoughts',
+];
+
+function asSymptomContext(
+  structured?: Record<string, unknown> | null,
+): AssistantStructuredSymptomContext | undefined {
+  if (!structured || typeof structured !== 'object') return undefined;
+  const raw = structured.symptomContext;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const rec = raw as Record<string, unknown>;
+
+  const ctx: AssistantStructuredSymptomContext = {};
+  const primarySymptoms = asString(rec.primarySymptoms);
+  if (primarySymptoms) ctx.primarySymptoms = primarySymptoms;
+  const duration = asString(rec.duration);
+  if (duration) ctx.duration = duration;
+  const severity = asString(rec.severity)?.toUpperCase();
+  if (severity && VALID_SYMPTOM_SEVERITIES.has(severity as SymptomSeverity)) {
+    ctx.severity = severity as SymptomSeverity;
+  }
+  if (typeof rec.age === 'number' && Number.isFinite(rec.age) && rec.age >= 1 && rec.age <= 120) {
+    ctx.age = Math.floor(rec.age);
+  }
+  const biologicalSex = asString(rec.biologicalSex);
+  if (biologicalSex) ctx.biologicalSex = biologicalSex;
+  const existingConditions = asString(rec.existingConditions);
+  if (existingConditions) ctx.existingConditions = existingConditions;
+  const currentMedications = asString(rec.currentMedications);
+  if (currentMedications) ctx.currentMedications = currentMedications;
+  const allergies = asString(rec.allergies);
+  if (allergies) ctx.allergies = allergies;
+
+  // Preserve redFlagChecklist only when every required boolean answer is explicitly present.
+  if (rec.redFlagChecklist && typeof rec.redFlagChecklist === 'object' && !Array.isArray(rec.redFlagChecklist)) {
+    const checklist = rec.redFlagChecklist as Record<string, unknown>;
+    if (RED_FLAG_KEYS.every((key) => typeof checklist[key] === 'boolean')) {
+      ctx.redFlagChecklist = {
+        chestPainOrPressure: checklist.chestPainOrPressure as boolean,
+        difficultyBreathing: checklist.difficultyBreathing as boolean,
+        suddenWeaknessOrNumbness: checklist.suddenWeaknessOrNumbness as boolean,
+        severeBleeding: checklist.severeBleeding as boolean,
+        lossOfConsciousness: checklist.lossOfConsciousness as boolean,
+        suicidalOrSelfHarmThoughts: checklist.suicidalOrSelfHarmThoughts as boolean,
+      };
+    }
+  }
+
+  return Object.keys(ctx).length > 0 ? ctx : undefined;
+}
+
 function buildSymptomContext(draft: SymptomDraft): AssistantStructuredSymptomContext {
   const parsedAge = Number.parseInt(draft.age, 10);
   return {
@@ -282,20 +339,252 @@ function buildSymptomContext(draft: SymptomDraft): AssistantStructuredSymptomCon
 function formatCopyText(message: AssistantMessage): string {
   const output = message.structuredOutput ?? {};
   const summary = asString(output.summary) ?? message.content;
+  const research = parseResearchMetadata(output);
   const keyPoints = asStringList(output.keyPoints);
   const nextSteps = asStringList(output.nextSteps);
   const disclaimer = asString(output.disclaimer);
   const parts = [summary];
+  if (research.researchAiUsed && research.researchAiAnswer && research.researchAiAnswer !== summary) {
+    parts.push(`Research AI evidence summary:\n${research.researchAiAnswer}`);
+  }
   if (keyPoints.length > 0) {
     parts.push(`Key points:\n${keyPoints.map((item) => `- ${item}`).join('\n')}`);
   }
   if (nextSteps.length > 0) {
     parts.push(`Suggested next steps:\n${nextSteps.map((item) => `- ${item}`).join('\n')}`);
   }
+  if (research.researchDisclaimer && research.researchDisclaimer !== disclaimer) {
+    parts.push(research.researchDisclaimer);
+  }
   if (disclaimer) {
     parts.push(disclaimer);
   }
   return parts.join('\n\n');
+}
+
+function CitationSourceIcon({ sourceType }: { sourceType: string }) {
+  if (sourceType === 'pubmed') {
+    return <BookOpen className="h-3 w-3 shrink-0" aria-hidden="true" />;
+  }
+  if (sourceType === 'qdrant') {
+    return <Database className="h-3 w-3 shrink-0" aria-hidden="true" />;
+  }
+  if (sourceType === 'web_search') {
+    return <Globe className="h-3 w-3 shrink-0" aria-hidden="true" />;
+  }
+  return <FileText className="h-3 w-3 shrink-0" aria-hidden="true" />;
+}
+
+function ResearchCitationsSection({ citations }: { citations: ParsedResearchCitation[] }) {
+  if (citations.length === 0) return null;
+
+  return (
+    <section
+      aria-label="Research citations"
+      data-testid="research-citations-section"
+      className="mt-3 rounded-xl border border-border/80 bg-slate-50/50 p-3"
+    >
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h4 className="flex items-center gap-1.5 text-xs font-semibold text-navy-900">
+          <BookOpen className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+          <span>Research citations ({citations.length})</span>
+        </h4>
+        <span className="text-[10px] text-muted-foreground">
+          Verify clinical decisions with a licensed clinician
+        </span>
+      </div>
+
+      <ul className="space-y-2">
+        {citations.map((citation) => {
+          const metaParts: string[] = [];
+          if (citation.authors) metaParts.push(citation.authors);
+          if (citation.journal) metaParts.push(citation.journal);
+          if (citation.year) metaParts.push(citation.year);
+          if (citation.documentName && citation.documentName !== citation.title) {
+            metaParts.push(citation.documentName);
+          }
+          if (citation.pageNumber) metaParts.push(`p. ${citation.pageNumber}`);
+
+          const provenanceBadgeClass =
+            citation.sourceType === 'pubmed'
+              ? 'border-teal-200 bg-teal-50 text-teal-800'
+              : citation.sourceType === 'qdrant'
+                ? 'border-navy-200 bg-navy-50 text-navy-800'
+                : citation.isUnverifiedWeb
+                  ? 'border-amber-300 bg-amber-50 text-amber-900'
+                  : 'border-slate-200 bg-white text-slate-700';
+
+          return (
+            <li
+              key={citation.key}
+              data-testid={`research-citation-${citation.sourceType}`}
+              className={cn(
+                'rounded-lg border bg-white px-3 py-2.5 text-xs',
+                citation.isUnverifiedWeb ? 'border-amber-200/90' : 'border-border/70',
+              )}
+            >
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold',
+                    provenanceBadgeClass,
+                  )}
+                >
+                  <CitationSourceIcon sourceType={citation.sourceType} />
+                  {citation.sourceLabel}
+                </span>
+
+                {citation.isUnverifiedWeb && (
+                  <span className="rounded-full border border-amber-300 bg-amber-100/70 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                    Unverified web evidence
+                  </span>
+                )}
+
+                {citation.peerReviewed === true && (
+                  <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-800">
+                    Peer-reviewed
+                  </span>
+                )}
+
+                {citation.peerReviewed === false && (
+                  <span className="rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                    Not peer-reviewed
+                  </span>
+                )}
+
+                {citation.clinicallyValidated && (
+                  <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-800">
+                    Clinically validated
+                  </span>
+                )}
+              </div>
+
+              <p className="mt-1.5 font-medium leading-snug text-navy-900">{citation.title}</p>
+
+              {metaParts.length > 0 && (
+                <p className="mt-0.5 text-[11px] text-muted-foreground">{metaParts.join(' · ')}</p>
+              )}
+
+              {(citation.pmidUrl || citation.doiUrl || citation.url) && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
+                  {citation.pmid && citation.pmidUrl && (
+                    <a
+                      href={citation.pmidUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-medium text-teal-700 hover:underline"
+                    >
+                      PMID: {citation.pmid}
+                      <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
+                    </a>
+                  )}
+                  {citation.doi && citation.doiUrl && (
+                    <a
+                      href={citation.doiUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-medium text-teal-700 hover:underline"
+                    >
+                      DOI: {citation.doi}
+                      <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
+                    </a>
+                  )}
+                  {citation.url &&
+                    citation.url !== citation.pmidUrl &&
+                    citation.url !== citation.doiUrl && (
+                      <a
+                        href={citation.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-medium text-teal-700 hover:underline"
+                      >
+                        {citation.isUnverifiedWeb ? 'Open web source' : 'Open source'}
+                        <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
+                      </a>
+                    )}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+function ResearchRetrievalDetails({ research }: { research: ParsedResearchMetadata }) {
+  if (!research.hasRetrievalDetails) return null;
+
+  return (
+    <details
+      data-testid="research-retrieval-details"
+      className="mt-2.5 text-[11px] text-muted-foreground"
+    >
+      <summary className="cursor-pointer font-medium hover:text-navy-800">
+        Research retrieval details
+      </summary>
+      <div className="mt-1.5 space-y-2 rounded-lg border border-border/70 bg-slate-50/70 p-2.5">
+        <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 sm:grid-cols-3">
+          {research.retrievalStatus && (
+            <div>
+              <dt className="text-[10px] font-semibold uppercase tracking-wider">Retrieval</dt>
+              <dd className="text-navy-800">{formatResearchToken(research.retrievalStatus)}</dd>
+            </div>
+          )}
+          {research.externalEvidenceStatus && (
+            <div>
+              <dt className="text-[10px] font-semibold uppercase tracking-wider">External sources</dt>
+              <dd className="text-navy-800">
+                {formatResearchToken(research.externalEvidenceStatus)}
+              </dd>
+            </div>
+          )}
+          {research.iterationsCompleted !== undefined && (
+            <div>
+              <dt className="text-[10px] font-semibold uppercase tracking-wider">Iterations</dt>
+              <dd className="text-navy-800">{research.iterationsCompleted}</dd>
+            </div>
+          )}
+          {research.duplicateCount !== undefined && (
+            <div>
+              <dt className="text-[10px] font-semibold uppercase tracking-wider">Duplicates removed</dt>
+              <dd className="text-navy-800">{research.duplicateCount}</dd>
+            </div>
+          )}
+          {research.stoppingReason && (
+            <div className="col-span-2">
+              <dt className="text-[10px] font-semibold uppercase tracking-wider">Stopped because</dt>
+              <dd className="text-navy-800">{formatResearchToken(research.stoppingReason)}</dd>
+            </div>
+          )}
+        </dl>
+
+        {research.sourceStatuses.length > 0 && (
+          <div className="border-t border-border/60 pt-1.5">
+            <p className="text-[10px] font-semibold uppercase tracking-wider">Source statuses</p>
+            <ul className="mt-1 space-y-1">
+              {research.sourceStatuses.map((s, idx) => (
+                <li key={`${s.source}-${idx}`} className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-medium text-navy-800">{s.sourceLabel}:</span>
+                  <span>{formatResearchToken(s.status)}</span>
+                  {s.retrievedCount !== undefined && <span>({s.retrievedCount} retrieved</span>}
+                  {s.addedCount !== undefined && s.retrievedCount !== undefined && (
+                    <span>, {s.addedCount} added)</span>
+                  )}
+                  {s.retrievedCount !== undefined && s.addedCount === undefined && <span>)</span>}
+                  {s.errorCode && (
+                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-900">
+                      {formatResearchToken(s.errorCode)}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    </details>
+  );
 }
 
 function ExtractedMetricsTable({
@@ -412,14 +701,24 @@ function AssistantMessageBubble({
   message,
   previousUserMessage,
   isSending,
+  consentDisclosure,
   onRegenerate,
 }: {
   message: AssistantMessage;
   previousUserMessage?: AssistantMessage;
   isSending: boolean;
-  onRegenerate: (text: string, withConsent: boolean, reportId?: string) => void;
+  consentDisclosure?: string;
+  onRegenerate: (
+    text: string,
+    withConsent: boolean,
+    reportId?: string,
+    symptomContext?: AssistantStructuredSymptomContext,
+  ) => void;
 }) {
   const [copied, setCopied] = useState(false);
+  // Explicit per-request consent state — never preselected and never persisted.
+  const [consentChecked, setConsentChecked] = useState(false);
+  const [consentDeclined, setConsentDeclined] = useState(false);
 
   const output = message.structuredOutput ?? {};
   const responseType = asString(output.responseType) ?? 'ASSISTANT_MESSAGE';
@@ -443,7 +742,11 @@ function AssistantMessageBubble({
   const extractedMetrics = asMetricList(output.extractedMetrics);
   const focusedMetrics = asMetricList(output.focusedMetrics);
   const unclearWarnings = asStringList(output.unclearDataWarnings);
-  const knowledgeSources = asSourceList(output.knowledgeSources);
+  const research = parseResearchMetadata(output);
+  const knowledgeSources = parseDeduplicatedKnowledgeSources(
+    output.knowledgeSources,
+    research.citations,
+  );
   const fileName = asString(output.fileName);
   const reportDate = asString(output.reportDate);
   const facilityName = asString(output.labOrFacilityName);
@@ -452,11 +755,19 @@ function AssistantMessageBubble({
   const badgeLabel = RESPONSE_BADGE_LABELS[responseType] ?? 'Health Assistant';
   const showDisclaimerLine =
     disclaimer && responseType !== 'GREETING' && responseType !== 'CONSENT_REQUIRED';
+  const showResearchDisclaimer =
+    research.researchDisclaimer && research.researchDisclaimer !== disclaimer;
+  const showResearchFallbackNote =
+    !research.researchAiUsed &&
+    (research.researchAiStatus === 'UNAVAILABLE' ||
+      research.researchAiStatus === 'VALIDATION_FAILED' ||
+      research.researchAiStatus === 'INPUT_REJECTED');
 
   const prevUserText = previousUserMessage?.content;
   const prevReportId =
     asString(previousUserMessage?.structuredOutput?.reportId) ??
     asAttachedReport(previousUserMessage?.structuredOutput)?.reportId;
+  const prevSymptomContext = asSymptomContext(previousUserMessage?.structuredOutput);
 
   const handleCopy = async () => {
     try {
@@ -510,6 +821,12 @@ function AssistantMessageBubble({
                 AI-assisted
               </span>
             )}
+            {research.researchAiUsed && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-navy-50 px-2 py-0.5 text-[10px] font-medium text-navy-800">
+                <BookOpen className="h-2.5 w-2.5" aria-hidden="true" />
+                Research AI
+              </span>
+            )}
           </div>
 
           {isEmergency && (
@@ -521,6 +838,123 @@ function AssistantMessageBubble({
           )}
 
           <p className="whitespace-pre-wrap text-sm leading-relaxed text-navy-900">{summary}</p>
+
+          {research.researchAiUsed &&
+            research.researchAiAnswer &&
+            research.researchAiAnswer !== summary && (
+              <section
+                aria-label="Research AI evidence summary"
+                data-testid="research-ai-answer"
+                className="mt-3 rounded-xl border border-teal-200/80 bg-teal-50/35 p-3"
+              >
+                <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                  <BookOpen className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+                  <h4 className="text-xs font-semibold text-navy-900">
+                    Research AI Evidence Summary
+                  </h4>
+                  {research.retrievalStatus && (
+                    <Badge variant="outline" className="bg-white text-[10px] font-normal">
+                      {formatResearchToken(research.retrievalStatus)}
+                    </Badge>
+                  )}
+                </div>
+                <p className="whitespace-pre-wrap text-xs leading-relaxed text-navy-900">
+                  {research.researchAiAnswer}
+                </p>
+              </section>
+            )}
+
+          {showResearchFallbackNote && (
+            <div
+              data-testid="research-ai-fallback-note"
+              className="mt-3 flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-700"
+            >
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
+              <span>
+                {research.researchAiStatus === 'VALIDATION_FAILED'
+                  ? 'Supplemental research output did not pass safety checks and was omitted. The standard response above is shown.'
+                  : research.researchAiStatus === 'INPUT_REJECTED'
+                    ? 'Supplemental external research was skipped for safety reasons. The standard response above is shown.'
+                    : 'Supplemental biomedical research was temporarily unavailable. The standard response above is shown.'}
+              </span>
+            </div>
+          )}
+
+          {responseType === 'CONSENT_REQUIRED' && prevUserText && !isEmergency && (
+            <section
+              aria-label="Optional AI processing consent"
+              data-testid="ai-consent-prompt"
+              className="mt-3 rounded-xl border border-teal-200 bg-teal-50/40 p-3.5 text-xs text-navy-900"
+            >
+              <div className="flex items-start gap-2">
+                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <p className="font-semibold text-navy-900">
+                    Optional AI processing consent (this request only)
+                  </p>
+                  <p className="text-[11px] leading-relaxed text-navy-800">
+                    {consentDisclosure ||
+                      'Granting consent lets MediBridge send this message and relevant de-identified clinical context to the configured AI service for educational support.'}{' '}
+                    Consent is optional and applies only to this single request. Declining keeps
+                    ordinary non-AI features—including local emergency screening—available. Automated
+                    de-identification reduces risk but cannot guarantee complete anonymization or
+                    regulatory compliance.
+                  </p>
+
+                  {consentDeclined ? (
+                    <p
+                      data-testid="ai-consent-declined-note"
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[11px] text-slate-700"
+                    >
+                      You chose not to use AI processing for this message. No external AI service
+                      was called.
+                    </p>
+                  ) : (
+                    <>
+                      <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-border/70 bg-white px-2.5 py-2 text-[11px] text-navy-900">
+                        <Checkbox
+                          checked={consentChecked}
+                          onCheckedChange={(checked) => setConsentChecked(checked === true)}
+                          aria-label="Confirm AI processing consent for this request only"
+                        />
+                        <span>
+                          I understand and explicitly consent to AI processing for this request
+                          only.
+                        </span>
+                      </label>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          disabled={!consentChecked || isSending}
+                          onClick={() => {
+                            if (!consentChecked) return;
+                            setConsentChecked(false);
+                            onRegenerate(prevUserText, true, prevReportId, prevSymptomContext);
+                          }}
+                        >
+                          Send with AI consent
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={isSending}
+                          onClick={() => {
+                            setConsentChecked(false);
+                            setConsentDeclined(true);
+                          }}
+                        >
+                          Continue without AI
+                        </Button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            </section>
+          )}
 
           {responseType === 'AI_UNAVAILABLE' && (
             <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50/70 p-3">
@@ -598,23 +1032,35 @@ function AssistantMessageBubble({
             </div>
           )}
 
+          <ResearchCitationsSection citations={research.citations} />
+
           {knowledgeSources.length > 0 && (
             <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border/60 pt-2.5">
               <span className="text-[11px] font-medium text-muted-foreground">Sources:</span>
-              {knowledgeSources.slice(0, 3).map((src) => (
+              {knowledgeSources.map((src) => (
                 <a
                   key={src.url}
                   href={src.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded-full border border-border bg-slate-50 px-2.5 py-0.5 text-[11px] text-teal-700 transition-colors hover:border-teal-300 hover:bg-teal-50"
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] transition-colors',
+                    src.isUnverifiedWeb
+                      ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                      : 'border-border bg-slate-50 text-teal-700 hover:border-teal-300 hover:bg-teal-50',
+                  )}
                 >
-                  {src.name}
+                  <span>{src.name}</span>
+                  {src.publisher && (
+                    <span className="text-[10px] opacity-75">· {src.publisher}</span>
+                  )}
                   <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
                 </a>
               ))}
             </div>
           )}
+
+          <ResearchRetrievalDetails research={research} />
 
           {limitations.length > 0 && responseType !== 'GREETING' && (
             <details className="mt-2.5 text-[11px] text-muted-foreground">
@@ -627,6 +1073,15 @@ function AssistantMessageBubble({
                 ))}
               </ul>
             </details>
+          )}
+
+          {showResearchDisclaimer && (
+            <p
+              data-testid="research-disclaimer"
+              className="mt-2 rounded-lg border border-amber-200/70 bg-amber-50/40 px-2.5 py-1.5 text-[11px] text-amber-950"
+            >
+              {research.researchDisclaimer}
+            </p>
           )}
 
           {showDisclaimerLine && (
@@ -661,7 +1116,9 @@ function AssistantMessageBubble({
               <button
                 type="button"
                 disabled={isSending}
-                onClick={() => onRegenerate(prevUserText, aiUsed, prevReportId)}
+                onClick={() =>
+                  onRegenerate(prevUserText, aiUsed, prevReportId, prevSymptomContext)
+                }
                 className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-slate-100 hover:text-navy-900 disabled:pointer-events-none disabled:opacity-50"
                 aria-label="Regenerate response"
               >
@@ -854,6 +1311,8 @@ export function MultiAgentAssistantPage() {
   const [isSending, setIsSending] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [lastFailedSend, setLastFailedSend] = useState<FailedSendAttempt | null>(null);
+  const [elapsedSendSeconds, setElapsedSendSeconds] = useState(0);
   const [optimisticUserMsg, setOptimisticUserMsg] = useState<PendingOptimisticUserMessage | null>(null);
 
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
@@ -1073,10 +1532,23 @@ export function MultiAgentAssistantPage() {
     }
   };
 
+  useEffect(() => {
+    if (!isSending) {
+      setElapsedSendSeconds(0);
+      return;
+    }
+    setElapsedSendSeconds(0);
+    const timer = window.setInterval(() => {
+      setElapsedSendSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isSending]);
+
   const handleNewChat = async () => {
     voice.endSession();
     setCreatingConversation(true);
     setSendError(null);
+    setLastFailedSend(null);
     setFileError(null);
     try {
       const conversation = await assistantService.createConversation('New health chat');
@@ -1137,12 +1609,21 @@ export function MultiAgentAssistantPage() {
     overrideText?: string;
     forceConsent?: boolean;
     reportId?: string;
+    symptomContext?: AssistantStructuredSymptomContext;
     locale?: string;
   }): Promise<VoiceSubmissionOutcome> => {
     const text = (options?.overrideText ?? draft).trim();
     const fileToSend = options?.overrideText ? null : attachedFile;
     // Never fabricate or bypass mandatory backend AI consent; only pass true when explicitly provided.
     const useConsent = Boolean(options?.forceConsent);
+    // Use the explicitly passed original context on resends/retries so resetComposer()
+    // cannot discard it and unrelated draft edits never bleed into another message.
+    const symptomContextToSend =
+      options?.symptomContext !== undefined
+        ? options.symptomContext
+        : !options?.overrideText && symptomDetailsAttached
+          ? buildSymptomContext(symptomDraft)
+          : undefined;
 
     if (!text && !fileToSend) {
       const message = 'Type a message or attach a PDF medical report to get started.';
@@ -1193,6 +1674,7 @@ export function MultiAgentAssistantPage() {
       setWorkflowError(null);
 
       setSendError(null);
+      setLastFailedSend(null);
       setFileError(null);
       setUploadProgress(0);
       setIsCancelling(false);
@@ -1229,8 +1711,8 @@ export function MultiAgentAssistantPage() {
             locale,
             reportId: options?.reportId,
           };
-          if (!options?.overrideText && symptomDetailsAttached) {
-            payload.symptomContext = buildSymptomContext(symptomDraft);
+          if (symptomContextToSend) {
+            payload.symptomContext = symptomContextToSend;
           }
           response = await assistantService.sendMessage(
             conversationId,
@@ -1260,20 +1742,32 @@ export function MultiAgentAssistantPage() {
         const stillViewingConversation = selectedConversationIdRef.current === conversationId;
         const apiErr = err as ApiError;
         const wasAborted = abortController.signal.aborted || apiErr.status === 499;
-        const errorMessage = wasAborted
-          ? 'Assistant run was cancelled.'
-          : apiErr.isServiceUnavailable
-            ? 'The MediBridge Health Assistant is temporarily unavailable. Please verify the backend is running and try again.'
-            : apiErr.message || 'Could not process your request. Please try again.';
+        const safeError = wasAborted
+          ? { message: 'Assistant run was cancelled.', canRetry: false }
+          : formatSafeAssistantError(apiErr);
+        const errorMessage = safeError.message;
         if (stillViewingConversation) {
           if (wasAborted) {
             setSendError('Assistant run was cancelled.');
+            setLastFailedSend(null);
             setWorkflowRefreshToken((token) => token + 1);
             await refetchMessages();
           } else {
             setActiveRunId(null);
             setWorkflowRefreshToken((token) => token + 1);
             setSendError(errorMessage);
+            setLastFailedSend(
+              !fileToSend && safeError.canRetry
+                ? {
+                    overrideText: text,
+                    forceConsent: useConsent,
+                    reportId: options?.reportId,
+                    symptomContext: symptomContextToSend,
+                    locale: options?.locale,
+                    canRetry: true,
+                  }
+                : null,
+            );
           }
         }
         return { ok: false, aborted: wasAborted, errorMessage };
@@ -1491,6 +1985,7 @@ export function MultiAgentAssistantPage() {
                               setWorkflowSnapshot(null);
                               setSelectedConversationId(conversation.id);
                               setSendError(null);
+                              setLastFailedSend(null);
                               resetComposer();
                               setHistoryOpen(false);
                             }}
@@ -1743,11 +2238,13 @@ export function MultiAgentAssistantPage() {
                             message={message}
                             previousUserMessage={previousUser}
                             isSending={isSending}
-                            onRegenerate={(text, withConsent, reportId) =>
+                            consentDisclosure={status?.aiConsentDisclosure}
+                            onRegenerate={(text, withConsent, reportId, symptomContext) =>
                               void sendPayload({
                                 overrideText: text,
                                 forceConsent: withConsent,
                                 reportId,
+                                symptomContext,
                               })
                             }
                           />
@@ -1769,7 +2266,7 @@ export function MultiAgentAssistantPage() {
                       )}
 
                       {isSending && (
-                        <div className="flex gap-3">
+                        <div className="flex gap-3" role="status" aria-live="polite">
                           <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-teal-100 text-teal-700">
                             <Bot className="h-4 w-4" aria-hidden="true" />
                           </div>
@@ -1784,6 +2281,11 @@ export function MultiAgentAssistantPage() {
                                     : 'Evaluating request…'}
                               </span>
                             </div>
+                            {!isCancelling && elapsedSendSeconds >= 10 && (
+                              <p className="mt-1.5 text-[11px] text-muted-foreground">
+                                Still working ({elapsedSendSeconds}s) — research queries can take up to 3 minutes. You can stop this run at any time.
+                              </p>
+                            )}
                             {uploadProgress > 0 && uploadProgress < 100 && (
                               <div className="mt-2 w-48">
                                 <Progress value={uploadProgress} className="h-1.5" />
@@ -1808,7 +2310,29 @@ export function MultiAgentAssistantPage() {
                   {(sendError || fileError) && (
                     <Alert variant="destructive" className="py-2.5">
                       <AlertTriangle className="h-4 w-4" aria-hidden="true" />
-                      <AlertDescription className="text-xs">{sendError || fileError}</AlertDescription>
+                      <AlertDescription className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span>{sendError || fileError}</span>
+                        {sendError && lastFailedSend?.canRetry && !isSending && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 border-red-300 bg-white px-2.5 text-[11px] font-medium text-red-800 hover:bg-red-50"
+                            onClick={() =>
+                              void sendPayload({
+                                overrideText: lastFailedSend.overrideText,
+                                forceConsent: lastFailedSend.forceConsent,
+                                reportId: lastFailedSend.reportId,
+                                symptomContext: lastFailedSend.symptomContext,
+                                locale: lastFailedSend.locale,
+                              })
+                            }
+                          >
+                            <RefreshCw className="mr-1 h-3 w-3" aria-hidden="true" />
+                            Try again
+                          </Button>
+                        )}
+                      </AlertDescription>
                     </Alert>
                   )}
 

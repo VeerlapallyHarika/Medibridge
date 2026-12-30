@@ -12,6 +12,7 @@ public class AppProperties {
     private Storage storage = new Storage();
     private Ai ai = new Ai();
     private Assistant assistant = new Assistant();
+    private ResearchAi researchAi = new ResearchAi();
 
     public Cors getCors() {
         return cors;
@@ -51,6 +52,14 @@ public class AppProperties {
 
     public void setAssistant(Assistant assistant) {
         this.assistant = assistant;
+    }
+
+    public ResearchAi getResearchAi() {
+        return researchAi;
+    }
+
+    public void setResearchAi(ResearchAi researchAi) {
+        this.researchAi = researchAi;
     }
 
     public static class Cors {
@@ -212,5 +221,32 @@ public class AppProperties {
         public void setRetentionDays(int retentionDays) { this.retentionDays = retentionDays; }
         public String getRetentionCleanupCron() { return retentionCleanupCron; }
         public void setRetentionCleanupCron(String retentionCleanupCron) { this.retentionCleanupCron = retentionCleanupCron; }
+    }
+
+    /**
+     * Internal Python research AI service configuration (server-to-server only).
+     * Disabled by default; never exposed directly to browser clients.
+     */
+    public static class ResearchAi {
+        private boolean enabled = false;
+        private String baseUrl = "http://127.0.0.1:8090";
+        private int connectTimeoutMs = 5000;
+        private int responseTimeoutMs = 180000;
+        private String internalToken = "";
+
+        public boolean isEnabled() { return enabled; }
+        public void setEnabled(boolean enabled) { this.enabled = enabled; }
+        public String getBaseUrl() { return baseUrl; }
+        public void setBaseUrl(String baseUrl) { this.baseUrl = baseUrl; }
+        public int getConnectTimeoutMs() { return connectTimeoutMs; }
+        public void setConnectTimeoutMs(int connectTimeoutMs) { this.connectTimeoutMs = connectTimeoutMs; }
+        public int getResponseTimeoutMs() { return responseTimeoutMs; }
+        public void setResponseTimeoutMs(int responseTimeoutMs) { this.responseTimeoutMs = responseTimeoutMs; }
+        public String getInternalToken() { return internalToken; }
+        public void setInternalToken(String internalToken) { this.internalToken = internalToken; }
+
+        public boolean isConfigured() {
+            return enabled && baseUrl != null && !baseUrl.isBlank();
+        }
     }
 }
