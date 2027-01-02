@@ -34,6 +34,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @TestPropertySource(properties = {
+        "spring.datasource.url=jdbc:h2:mem:phase3_ai_security_test;MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE",
         // Force AI to be unconfigured so tests are deterministic and never make real provider calls,
         // even when a developer shell exports AI_* environment variables.
         "app.ai.provider=",
